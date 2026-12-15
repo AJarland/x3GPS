@@ -43,12 +43,14 @@ pulls back further still as you pick up speed.
 ## Install
 
 1. Download the zip from [Releases](https://github.com/Alexr03/x3GPS/releases/latest) and unzip it.
-2. Drag `x3GPS.dll` and `x3gps.ini` into larp's mods folder, `%LOCALAPPDATA%\larp\mods` (make the
+2. Drag `x3GPS.dll` into larp's mods folder, `%LOCALAPPDATA%\larp\mods` (make the
    folder if it is not there).
 3. Start the game and press **Home**.
 
-To update, drag the new `x3GPS.dll` over the old one; keep your `x3gps.ini`. To remove x3GPS, delete
-the two files.
+AmericasLauncher can do this for you: Mods, Browse Portwatch mods, x3GPS, Review install.
+
+To update, drag the new `x3GPS.dll` over the old one; your settings in `x3gps.ini` stay. To remove
+x3GPS, delete `x3GPS.dll`, and `x3gps.ini` and `x3gps.log` beside it.
 
 x3GPS is for game build 1.0.2.1. On any other build it does nothing and says so in `x3gps.log`.
 
@@ -74,9 +76,13 @@ The first row steps through four presets of the routing switches:
 
 A fresh install starts on Smart.
 
+**Avoid highways** is a row of its own: Off, Bicycles and scooters, or Always. When the pin or you
+are on a highway and there is no other way, the route uses the highway after all.
+
 ## Settings file
 
-The menu saves to `x3gps.ini`, beside the DLL. You can edit it by hand too; a change takes effect
+The menu saves to `x3gps.ini`, beside the DLL (it makes the file when you first change a setting;
+[the one in the repository](x3gps.ini) has every setting with a note). You can edit it by hand too; a change takes effect
 within half a second.
 
 | Setting | Default | Meaning |
@@ -85,6 +91,7 @@ within half a second.
 | `ignore_one_way` | 1 | 1 allows routes against one-way streets. |
 | `best_side` | 1 | 1 routes to the better side of the pin. |
 | `shortest_distance` | 0 | 1 plans by distance, 0 by time. |
+| `avoid_highways` | 1 | Keeps routes off highways: 0 never, 1 on a bicycle or a scooter, 2 in every vehicle. |
 | `minimap_zoom` | 100 | Minimap zoom on foot, in percent. 200 is twice as close, 50 shows twice as far. |
 | `minimap_zoom_driving` | 100 | The same while in a vehicle. |
 
@@ -93,6 +100,9 @@ within half a second.
 - **The game plans no route while you are on foot.** x3GPS changes routes once you are in a vehicle.
 - **The better-side search takes a few seconds.** The game's own route shows first, then switches
   if a better one was found.
+- **Bicycles and scooters are told apart by a guess.** A bicycle is what the game calls one; a
+  scooter is a motorbike with a top speed under 30 m/s. Neither has been tried in the game yet:
+  `x3gps.log` says what each vehicle was taken for.
 - **Made for your own waypoint.** Routes that missions set have not been tried with it.
 - **The menu is a panel laid over the game's window.** A recording of the game alone does not show
   it.

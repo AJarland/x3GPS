@@ -33,7 +33,7 @@ title.save(os.path.join(docs, 'x3gps-title.png'))
 S = 2
 WIDTH, HEADER, ROW, FOOTER = 460, 46, 34, 30
 rows = [('Preset', '‹ Smart ›', True), ('Allow wrong-way roads', 'ON', True),
-        ('Route to the better side of the pin', 'ON', True), ('Shortest distance, not quickest', 'OFF', False),
+        ('Route to the better side of the pin', 'ON', True), ('Shortest distance, not quickest', 'OFF', False), ('Avoid highways', '‹ Bicycles, scooters ›', True),
         ('Minimap zoom on foot', '‹ 100% ›', True), ('Minimap zoom driving', '‹ 70% ›', True)]
 win = os.path.join(os.environ['WINDIR'], 'Fonts')
 row_font = ImageFont.truetype(os.path.join(win, 'seguisb.ttf'), 17 * S)
@@ -49,7 +49,7 @@ def middle(text, font, top, bottom, left=None, right=None, fill=TEXT):
     y = (top + bottom) / 2 - (box[1] + box[3]) / 2
     d.text((left if left is not None else right - box[2], y), text, font=font, fill=fill)
 middle('x3GPS', head_font, 0, px(HEADER - 2), left=px(18), fill=ACCENT)
-middle('0.1.0', row_font, 0, px(HEADER - 2), right=px(WIDTH - 14), fill=DIM)
+middle('0.2.0', row_font, 0, px(HEADER - 2), right=px(WIDTH - 14), fill=DIM)
 for i, (label, value, on) in enumerate(rows):
     top, bottom = px(HEADER + i * ROW), px(HEADER + (i + 1) * ROW)
     if i == 0:

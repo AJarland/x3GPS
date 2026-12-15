@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.24)
-project(x3gps VERSION 0.1.0 LANGUAGES CXX) # the release workflow checks a release branch against this
+project(x3gps VERSION 0.2.0 LANGUAGES CXX) # the release workflow checks a release branch against this
 
 add_library(x3gps SHARED x3gps.cpp menu.cpp)
 target_compile_features(x3gps PRIVATE cxx_std_20)

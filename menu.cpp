@@ -23,6 +23,7 @@ const wchar_t* const kLabels[] = {
     L"Allow wrong-way roads",
     L"Route to the better side of the pin",
     L"Shortest distance, not quickest",
+    L"Avoid highways",
     L"Minimap zoom on foot",
     L"Minimap zoom driving",
 };
@@ -39,6 +40,7 @@ constexpr Preset kPresets[] = {
     {L"Shortest", {1, 1, 1}},
     {L"Legal", {0, 1, 0}},
 };
+const wchar_t* const kHighways[] = {L"Off", L"Bicycles, scooters", L"Always"}; // avoid_highways 0, 1, 2
 constexpr int kPresetCount = static_cast<int>(std::size(kPresets));
 
 HWND g_panel = nullptr;
@@ -55,6 +57,12 @@ void set(const wchar_t* name, int value)
 }
 
 // Which preset the switches are, or -1.
+int highways()
+{
+    const int value = get(L"avoid_highways", 1);
+    return value < 0 || value > 2 ? 1 : value;
+}
+
 int preset()
 {
     for (int p = 0; p < kPresetCount; ++p) {
@@ -77,9 +85,11 @@ void change(int by)
             set(kToggles[i], next.values[i]);
     } else if (g_row <= 3) {
         set(kToggles[g_row - 1], !get(kToggles[g_row - 1], kToggleDefaults[g_row - 1]));
+    } else if (g_row == 4) {
+        set(L"avoid_highways", (highways() + by + 3) % 3);
     } else {
-        const int percent = get(kZooms[g_row - 4], 100) / kZoomStep * kZoomStep + by * kZoomStep;
-        set(kZooms[g_row - 4], percent < kZoomLeast ? kZoomLeast : percent > kZoomMost ? kZoomMost : percent);
+        const int percent = get(kZooms[g_row - 5], 100) / kZoomStep * kZoomStep + by * kZoomStep;
+        set(kZooms[g_row - 5], percent < kZoomLeast ? kZoomLeast : percent > kZoomMost ? kZoomMost : percent);
     }
 }
 
@@ -90,8 +100,10 @@ void value_text(int row, wchar_t* out, std::size_t size)
         std::swprintf(out, size, L"‹ %ls ›", p < 0 ? L"Custom" : kPresets[p].name);
     } else if (row <= 3) {
         std::swprintf(out, size, L"%ls", get(kToggles[row - 1], kToggleDefaults[row - 1]) ? L"ON" : L"OFF");
+    } else if (row == 4) {
+        std::swprintf(out, size, L"‹ %ls ›", kHighways[highways()]);
     } else {
-        std::swprintf(out, size, L"‹ %d%% ›", get(kZooms[row - 4], 100));
+        std::swprintf(out, size, L"‹ %d%% ›", get(kZooms[row - 5], 100));
     }
 }
 
@@ -198,7 +210,7 @@ void paint(HDC screen)
         r.right -= px(14);
         wchar_t value[48];
         value_text(row, value, std::size(value));
-        const bool off = row >= 1 && row <= 3 && !get(kToggles[row - 1], kToggleDefaults[row - 1]);
+        const bool off = row == 4 ? !highways() : row >= 1 && row <= 3 && !get(kToggles[row - 1], kToggleDefaults[row - 1]);
         SetTextColor(dc, chosen ? RGB(0, 0, 0) : kText);
         DrawTextW(dc, kLabels[row], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SetTextColor(dc, chosen ? RGB(0, 0, 0) : off ? kDim : kAccent);

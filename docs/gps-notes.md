@@ -11,6 +11,14 @@ refused, not patched).
 - **Rules.** The request carries a word of flags at `+0x18` that the search reads: bit 1 makes links
   one-way, bit 2 makes the cost metres instead of seconds. x3GPS clears or sets them in the request
   before the game sees it. This costs nothing.
+- **No highways.** The dword at `+0x24` has one bit per kind of road node a route may pass; kind 0
+  is the highway. x3GPS clears bit 0 when highways are to be avoided (always, or on a bicycle or a
+  scooter: `IS_THIS_MODEL_A_BICYCLE`, or `IS_THIS_MODEL_A_BIKE` with
+  `GET_VEHICLE_ESTIMATED_MAX_SPEED` under 30 m/s, of the player's last vehicle). A pin or a start on
+  a highway then has no route (the slot is neither pending nor filled), and x3GPS plans again with
+  highways. Seen in the game on 2026-12-15, in a car with "always": 7842 m with 119 highway nodes
+  became 8276 m with none, and a pin on a highway fell back. The bicycle and scooter test was not
+  seen: the car read 60.5 m/s.
   The game builds its later requests for a pin from the one the slot kept, rules included, so
   x3GPS remembers the rules of the first request for each pin and starts every later one from
   them. Without that, rules it had changed stayed changed after the switches were turned off.
@@ -65,6 +73,11 @@ calls for its own routes.
 route, all in the masks: the first mask says which nodes a route may pass (one bit cleared: no
 route), the second which node it may start at (one bit cleared: the route started 400 m away), the
 third which it may end at. No bit of the flags or of the rules word changed that test route.
+Each mask is a qword of node flags and a dword of node kinds, one bit per kind (the node's byte at
+`+0x2b`, which `PATH::_GET_VEHICLE_NODE_TYPE` returns): along routes out of the city, kind 0 had a
+speed limit of 30 m/s (highway), kind 1 26.8 (one node) and kind 2 17 to 18 (streets). In the first
+mask's kinds (`+0x24`), clearing bit 0 takes the route off the highway and clearing bit 2 leaves no
+route. The word at `+0x14` is not a kind mask: clearing all of it changed nothing.
 
 **The slots.** A slot is `0x2fb90` bytes; `manager + 0x30` points at the array. The route's point
 count is at `+0x10`, its points (16 bytes each) from `+0xa0`, its length at `+0x2fa78`, and the
@@ -78,6 +91,10 @@ and `0x531D860` filters nodes. The cost is time by default: link length x 150 / 
 as well as distance; the end node only by distance, which is the flaw `best_side` works round.
 
 ## Research tools
+
+Two settings in `x3gps.ini` are for tests driven from outside the game: `test_pin = X Y` puts the
+waypoint there (once per change of the line), and `test_kinds = 1` logs the kinds of road node
+along each route with their mean speed limit.
 
 `spike.luau` is the VISE script the measurements were made with (it needs VISE; x3GPS itself does
 not): one action per run, named at its top. Its `bits` and `routes` actions worked with a research

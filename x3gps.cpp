@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <cwchar>
 #include <iterator>
 #include <atomic>
 #include <intrin.h>
@@ -40,6 +41,10 @@ constexpr std::size_t kDestination = 0x48; // pointer to the destination object
 // taken in its own direction, and with kByDistance set the cost is metres, not seconds.
 constexpr std::size_t kRules = 0x18;
 constexpr std::uint32_t kOneWay = 1u << 1, kByDistance = 1u << 2;
+// The kinds of road node a route may pass, one bit per kind. Kind 0 is the highway (speed limits
+// of 30 m/s along it, 17 on kind 2, the streets).
+constexpr std::size_t kKinds = 0x24;
+constexpr std::uint32_t kHighway = 1u << 0;
 // A destination that is a blip: class pointer, kind (4) at +8, the blip's handle at +0x10.
 constexpr std::size_t kDestinationBytes = 0x18;
 constexpr std::uint8_t kBlipKind = 4;
@@ -102,7 +107,10 @@ std::int32_t g_answer_for = 0, g_helper = 0;
 // this mod changed would come back as "the game's". The rules of the first request for a pin are
 // the game's own; every later request for it starts from those again.
 std::int32_t g_rules_for = 0;
-std::uint32_t g_game_rules = 0;
+std::uint32_t g_game_rules = 0, g_game_kinds = 0;
+// No route can be had off the highways for this pin (it is on one, or the player is): they are allowed.
+std::atomic<bool> g_with_highways{false};
+std::atomic<bool> g_small_bike{false}; // the player's vehicle is a bicycle or a scooter, as the tick last saw
 
 // The handlers of the natives this calls, by address: the mod is for one build anyway.
 constexpr std::uint32_t n_has = 0x03C0D490,          // PATH::_HAS_ROUTE_IN_GPS_SLOT
@@ -117,7 +125,16 @@ constexpr std::uint32_t n_has = 0x03C0D490,          // PATH::_HAS_ROUTE_IN_GPS_
                         n_remove_blip = 0x044C2080,  // MAP::REMOVE_BLIP
                         n_blip_scale = 0x044BCE30,   // HUD::SET_BLIP_SCALE
                         n_blip_modifier = 0x044BC2F0, // MAP::BLIP_ADD_MODIFIER
-                        n_waypoint_active = 0x044C0DE0; // MAP::IS_WAYPOINT_ACTIVE
+                        n_waypoint_active = 0x044C0DE0, // MAP::IS_WAYPOINT_ACTIVE
+                        n_last_vehicle = 0x04501530, // PLAYER::GET_PLAYERS_LAST_VEHICLE
+                        n_model = 0x03C0A460,        // ENTITY::GET_ENTITY_MODEL
+                        n_is_bicycle = 0x04A89720,   // VEHICLE::IS_THIS_MODEL_A_BICYCLE
+                        n_is_bike = 0x04A89780,      // VEHICLE::IS_THIS_MODEL_A_BIKE
+                        n_top_speed = 0x04A866B0,    // VEHICLE::GET_VEHICLE_ESTIMATED_MAX_SPEED
+                        n_set_waypoint = 0x044C3730, // HUD::_SET_NEW_WAYPOINT_AT_COORD
+                        n_node = 0x0445E500,         // PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING
+                        n_node_kind = 0x0445F680,    // PATH::_GET_VEHICLE_NODE_TYPE
+                        n_node_speed = 0x0445EC50;   // PATH::_GET_ROAD_NODE_SPEED_LIMIT
 
 void log(const char* format, ...)
 {
@@ -131,11 +148,17 @@ void log(const char* format, ...)
     std::fflush(g_log);
 }
 
-// The three settings as bits: 1 best side, 2 wrong-way roads allowed, 4 shortest distance.
+// avoid_highways: 0 never, 1 on a bicycle or a scooter, 2 in every vehicle.
+int avoid_highways() { return static_cast<int>(GetPrivateProfileIntW(L"x3gps", L"avoid_highways", 1, g_ini.c_str())); }
+
+// The settings as bits: 1 best side, 2 wrong-way roads allowed, 4 shortest distance, 8 no highways
+// (now, for the vehicle the player is in).
 std::uint32_t settings()
 {
+    const int highways = avoid_highways();
+    const bool avoid = highways == 2 || (highways == 1 && g_small_bike);
     return (option(L"best_side", true) ? 1u : 0u) | (option(L"ignore_one_way", true) ? 2u : 0u)
-        | (option(L"shortest_distance", false) ? 4u : 0u);
+        | (option(L"shortest_distance", false) ? 4u : 0u) | (avoid ? 8u : 0u);
 }
 
 void apply_rules(std::uint8_t* request)
@@ -148,6 +171,12 @@ void apply_rules(std::uint8_t* request)
     if (now & 4)
         rules |= kByDistance;
     std::memcpy(request + kRules, &rules, 4);
+    if ((now & 8) && !g_with_highways) {
+        std::uint32_t kinds = 0;
+        std::memcpy(&kinds, request + kKinds, 4);
+        kinds &= ~kHighway;
+        std::memcpy(request + kKinds, &kinds, 4);
+    }
 }
 
 void start_route(void* manager, std::uint8_t* request)
@@ -162,8 +191,13 @@ void start_route(void* manager, std::uint8_t* request)
         if (blip != g_rules_for && blip != g_helper) {
             g_rules_for = blip;
             std::memcpy(&g_game_rules, request + kRules, 4);
+            std::memcpy(&g_game_kinds, request + kKinds, 4);
         } else {
             std::memcpy(request + kRules, &g_game_rules, 4);
+            std::uint32_t kinds = 0; // only the bits this mod clears: the game sets others itself
+            std::memcpy(&kinds, request + kKinds, 4);
+            kinds = (kinds & ~kHighway) | (g_game_kinds & kHighway);
+            std::memcpy(request + kKinds, &kinds, 4);
         }
         if (blip == g_answer_for && g_helper) {
             std::memcpy(destination + 0x10, &g_helper, 4); // the game asks again for a pin already answered
@@ -273,6 +307,56 @@ bool route_end(int slot, Point& out)
     return true;
 }
 
+// Research ("test_kinds = 1"): the kinds of the road nodes along a slot's route, with how many
+// of each and their mean speed limit, in the log.
+void log_kinds(int slot)
+{
+    Call count;
+    count.push_i32(slot);
+    if (!count.run(n_count))
+        return;
+    const int points = static_cast<std::int32_t>(count.returns[0]);
+    int seen[256] = {};
+    float speed[256] = {};
+    for (int i = 0; i < points; i += points > 400 ? points / 400 : 1) {
+        int index = i;
+        alignas(16) float at[4] = {};
+        Call point;
+        point.push_i32(slot);
+        point.push_u64(reinterpret_cast<std::uint64_t>(&index));
+        point.push_u64(reinterpret_cast<std::uint64_t>(at));
+        if (!point.run(n_point))
+            return;
+        float heading = 0.0f;
+        std::int32_t lanes = 0, kind = -1;
+        Call node;
+        node.push_point({at[0], at[1], at[2]});
+        node.push_i32(1);
+        node.push_u64(reinterpret_cast<std::uint64_t>(&heading));
+        node.push_u64(reinterpret_cast<std::uint64_t>(&lanes));
+        node.push_i32(1);
+        node.push_f32(3.0f);
+        node.push_u64(0);
+        if (!node.run(n_node))
+            return;
+        const std::int32_t id = static_cast<std::int32_t>(node.returns[0]);
+        if (id == -1 || (id & 0xFFFF) == 0xFFFF)
+            continue;
+        Call what, limit;
+        what.push_i32(id);
+        what.push_u64(reinterpret_cast<std::uint64_t>(&kind));
+        limit.push_i32(id);
+        limit.push_u64(0);
+        if (!what.run(n_node_kind) || !limit.run(n_node_speed))
+            return;
+        ++seen[kind & 0xFF];
+        speed[kind & 0xFF] += std::bit_cast<float>(static_cast<std::uint32_t>(limit.returns[0]));
+    }
+    for (int k = 0; k < 256; ++k)
+        if (seen[k])
+            log("  kind %d: %d nodes, %.1f m/s", k, seen[k], speed[k] / seen[k]);
+}
+
 void stop_route(int slot)
 {
     Call c;
@@ -339,7 +423,7 @@ Seen g_job{};
 Point g_pin, g_best;
 float g_game_length = 0.0f, g_game_end = 0.0f, g_best_length = 0.0f; // g_game_end: its end's distance from the pin
 int g_trial = 0;
-std::uint64_t g_trial_began = 0, g_trials_began = 0, g_settings_read = 0;
+std::uint64_t g_trial_began = 0, g_trials_began = 0, g_settings_read = 0, g_asked = 0;
 bool g_clear = false; // a trial was clearly the better side
 bool g_have_job = false;         // g_job is a waypoint's request
 std::uint32_t g_settings = ~0u;  // as last seen by the tick
@@ -394,6 +478,8 @@ void on_tick()
         drop_helper();
         g_phase = Phase::Baseline;
         g_have_job = true;
+        g_with_highways = false;
+        g_asked = GetTickCount64();
         log("waypoint %x", g_job.waypoint);
         return;
     }
@@ -404,8 +490,8 @@ void on_tick()
         const std::uint32_t now = settings();
         changed = now != g_settings && g_settings != ~0u;
         if (now != g_settings)
-            log("settings: best side %s, wrong-way roads %s, %s", now & 1 ? "on" : "off", now & 2 ? "on" : "off",
-                now & 4 ? "shortest" : "quickest");
+            log("settings: best side %s, wrong-way roads %s, %s, highways %s", now & 1 ? "on" : "off", now & 2 ? "on" : "off",
+                now & 4 ? "shortest" : "quickest", now & 8 ? "avoided" : "allowed");
         g_settings = now;
     }
     if (g_phase == Phase::Idle && !g_helper && !(changed && g_have_job))
@@ -424,6 +510,8 @@ void on_tick()
         if (g_phase == Phase::Trial)
             stop_route(kTrialSlot);
         drop_helper();
+        g_with_highways = false;
+        g_asked = GetTickCount64();
         ask(g_job, kWaypointSlot, g_job.waypoint);
         g_phase = Phase::Baseline;
         log("planning again");
@@ -431,10 +519,22 @@ void on_tick()
     }
 
     if (g_phase == Phase::Baseline) { // no route is planned on foot: this waits for as long as it takes
-        if (!route_ready(kWaypointSlot))
+        if (!route_ready(kWaypointSlot)) {
+            // On foot the slot stays pending. Not pending and no route: there is none off the highways.
+            if ((g_settings & 8) && !g_with_highways && GetTickCount64() - g_asked > 1500 && !slot_flag(n_has, kWaypointSlot)
+                && !slot_flag(n_pending, kWaypointSlot)) {
+                g_with_highways = true;
+                g_asked = GetTickCount64();
+                ask(g_job, kWaypointSlot, g_job.waypoint);
+                log("no route off the highways: planning with them");
+            }
             return;
+        }
         g_game_length = route_length(kWaypointSlot);
         g_phase = Phase::Idle;
+        log("route %.0f m", g_game_length);
+        if (option(L"test_kinds", false))
+            log_kinds(kWaypointSlot);
         if (!(settings() & 1))
             return;
         Point game_end;
@@ -488,6 +588,62 @@ void on_tick()
         else
             finish();
     }
+}
+
+// Twice a second: whether the player's vehicle is a bicycle or a scooter. No route is planned on
+// foot, so the vehicle the player was in last is the one a route is for.
+constexpr float kScooterSpeed = 30.0f; // a motorbike with a top speed under this (m/s) is a scooter
+void small_bike()
+{
+    static std::uint64_t read = 0, model_was = 0;
+    const std::uint64_t at = GetTickCount64();
+    if (at - read < 500 || avoid_highways() != 1)
+        return;
+    read = at;
+    Call vehicle, model;
+    if (!vehicle.run(n_last_vehicle) || !(vehicle.returns[0] | vehicle.returns[1]))
+        return;
+    model.push_u64(vehicle.returns[0]); // an entity handle is two cells
+    model.push_u64(vehicle.returns[1]);
+    if (!model.run(n_model) || model.returns[0] == model_was)
+        return;
+    model_was = model.returns[0];
+    Call bicycle, bike, speed;
+    bicycle.push_u64(model_was);
+    bike.push_u64(model_was);
+    speed.push_u64(vehicle.returns[0]);
+    speed.push_u64(vehicle.returns[1]);
+    const bool is_bicycle = bicycle.run(n_is_bicycle) && (bicycle.returns[0] & 0xFF);
+    const bool is_bike = bike.run(n_is_bike) && (bike.returns[0] & 0xFF);
+    const float top = speed.run(n_top_speed) ? std::bit_cast<float>(static_cast<std::uint32_t>(speed.returns[0])) : 0.0f;
+    g_small_bike = is_bicycle || (is_bike && top > 0.0f && top < kScooterSpeed);
+    log("vehicle %llx: %s, top speed %.1f m/s: %s", static_cast<unsigned long long>(model_was),
+        is_bicycle ? "a bicycle" : is_bike ? "a motorbike" : "not a bike", top, g_small_bike ? "kept off highways" : "highways allowed");
+}
+
+// For tests driven from outside: "test_pin = X Y" in the settings puts the waypoint there, once per
+// change of the line.
+void test_pin()
+{
+    static std::uint64_t read = 0;
+    static wchar_t was[48] = L"";
+    wchar_t now[48];
+    const std::uint64_t at = GetTickCount64();
+    if (at - read < 500)
+        return;
+    read = at;
+    float x = 0.0f, y = 0.0f;
+    GetPrivateProfileStringW(L"x3gps", L"test_pin", L"", now, 48, g_ini.c_str());
+    if (!std::wcscmp(now, was) || std::swscanf(now, L"%f %f", &x, &y) != 2)
+        return;
+    std::wcscpy(was, now);
+    Call set;
+    set.push_f32(x);
+    set.push_f32(y);
+    set.push_f32(0.0f);
+    set.push_i32(0);
+    set.run(n_set_waypoint);
+    log("test pin at %.0f %.0f", x, y);
 }
 
 // --- the minimap's zoom ---
@@ -599,6 +755,8 @@ void tick_from(void* caller, int which)
     inside = true;
     if (!g_tick_seen[which].exchange(true))
         log("ticks come from %s", kTickNatives[which].name);
+    test_pin();
+    small_bike(); // before on_tick, which plans again when it changes the settings
     on_tick();
     minimap();
     inside = false;

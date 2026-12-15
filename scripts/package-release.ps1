@@ -1,6 +1,8 @@
 <#
 .SYNOPSIS
-    Builds the release zip: x3GPS.dll and x3gps.ini, to drag into larp's mods folder.
+    Builds the release zip: x3GPS.dll, to drag into larp's mods folder, and the licence.
+    Nothing else at the zip's top: AmericasLauncher installs a zip by itself only when every file
+    there is a mod DLL or a licence or readme (the menu writes x3gps.ini when a setting changes).
 #>
 [CmdletBinding()]
 param(
@@ -23,8 +25,8 @@ if (-not $SkipBuild) {
 
 Remove-Item $stage, $zip -Recurse -Force -ErrorAction SilentlyContinue
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
-Copy-Item "$root\build\Release\x3GPS.dll", "$root\x3gps.ini" $stage
-Copy-Item "$root\LICENSE" "$stage\x3GPS-LICENSE.txt"
+Copy-Item "$root\build\Release\x3GPS.dll" $stage
+Copy-Item "$root\LICENSE" "$stage\LICENSE.txt"
 if ((Get-Item "$stage\x3GPS.dll").Length -lt 10KB) { throw "x3GPS.dll is missing or empty" }
 
 Compress-Archive -Path "$stage\*" -DestinationPath $zip -Force
