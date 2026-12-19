@@ -1,0 +1,590 @@
+// x3GPS's route arrows: the game's own race chevrons, laid on the road along the waypoint's route.
+// Not a header: x3gps.cpp includes this inside its namespace, after its natives.
+//
+// How the game's icons work is from Route Arrows by SpysyWeeb (MIT,
+// https://github.com/SpysyWeeb/route-arrows, commit 4746dbd): the icon slots and the five functions
+// on them, the chevron kinds and where their colour names lie, the colour names themselves, where
+// the route's points are, and the chevron's measures. The code is x3GPS's own.
+//
+// Built to cost little. An arrow is made once and then lies where it is in the world: nothing
+// slides, so a tick in which no arrow comes into reach or is passed calls nothing in the game but
+// the pulses due (one arrow in ten, ten times a second). The route is looked at 15 times a second,
+// only its part within reach, and each arrow is looked for only where it was last. At most
+// kLayPerTick arrows are made in one tick.
+
+// The GPS manager's route slots: slot 0, the waypoint's, lies first. Its point count and its
+// points, four floats each.
+constexpr std::uint32_t kGpsPtrRva = 0x7BC7E88, kGpsManagerRva = 0x7457D40;
+constexpr std::size_t kGpsSlots = 0x30, kGpsCount = 0x10, kGpsPoints = 0xA0;
+constexpr std::int32_t kGpsMost = 2559;
+
+// The game's icons: 128 slots, of which the game's own races and markers are left kIconSpare.
+constexpr std::uint32_t kIconSlotsRva = 0x914B7E0, kIconFreeRva = 0x914B3D0, kIconsInUseRva = 0x914B5D8;
+constexpr int kIconSlots = 128, kIconSpare = 32;
+constexpr std::size_t kIconSlot = 0x150, kIconPlace = 0x120; // a slot: its definition first (null: free), its place
+constexpr std::uint32_t kIconCreateRva = 0x39F9760, // int (const IconDesc*): the slot, or -1
+                        kIconNumberRva = 0x39F9E60, // void (int slot, float size, int part)
+                        kIconStateRva = 0x39F4780,  // void (int slot, const IconStates*)
+                        kIconRemoveRva = 0x39F4620, // void (int slot, bool later, u32 exit state, bool free the slot)
+                        kIconFadeRva = 0x39FA040;   // void (int slot, float strength)
+// One instruction inside each of the five, the one that loads the icons' lock: checked before the first call.
+struct IconSig {
+    std::uint32_t rva;
+    std::uint8_t bytes[7];
+};
+constexpr IconSig kIconSigs[] = {
+    {0x39F9786, {0x48, 0x8D, 0x0D, 0x63, 0x70, 0x76, 0x05}}, {0x39F9E78, {0x48, 0x8D, 0x0D, 0x71, 0x69, 0x76, 0x05}},
+    {0x39F4792, {0x48, 0x8D, 0x0D, 0x57, 0xC0, 0x76, 0x05}}, {0x39F4630, {0x48, 0x8D, 0x0D, 0xB9, 0xC1, 0x76, 0x05}},
+    {0x39FA04D, {0x48, 0x8D, 0x0D, 0x9C, 0x67, 0x76, 0x05}},
+};
+constexpr std::uint32_t kRaceChevron = 0xC7928B7E; // the kind a race's rows are made of: never written
+constexpr std::uint32_t kOurChevron = 0x6538C6CC;  // the same chevron with data of its own, which the game was not seen to use
+constexpr std::uint32_t kStateShown = 0xB68B7FF0, kStatePulse = 0x622421C8;
+struct IconDesc { // what create reads: the model's x (the way it points), y (up from the road), z (its width), its place
+    std::uint32_t kind, pad[3];
+    float x[4], y[4], z[4], at[4];
+};
+static_assert(sizeof(IconDesc) == 0x50);
+struct IconStates {
+    std::uint32_t room, count;
+    const std::uint32_t* names;
+    std::uint8_t flag;
+};
+
+// A kind's data, from the table of kinds: 16 bytes a kind (name, definition). A definition has its part
+// count at +0xC and its parts at +0x10; a part its states at +0x48 (16 bytes each, the tracks at +8)
+// and their count at +0x50; a state nine tracks of 16 bytes (key count +4, keys +8), of which 0 is the
+// kick and 5 and 6 are colours; a key is 0x18 bytes, with two colour names at +0x10 and +0x14, or the
+// kick's value at +0x10.
+constexpr std::uint32_t kIconKindsRva = 0x914B398, kIconKindCountRva = 0x914B3A0;
+constexpr int kNameSpots = 12, kKickSpots = 2;
+// The kick throws a chevron a quarter of a metre back at each pulse; the race's kind has 0 there.
+constexpr std::uint32_t kKickGame = 0x3E800000, kKickNone = 0;
+// Colours are names in the game's colour table (so they follow its colour-blind settings): the
+// base, the light and the flash. In the order of the menu's kArrowColours.
+constexpr std::uint32_t kArrowColours[][3] = {
+    {0x2799C363, 0xEC43F4EE, 0x9F9CF4D7}, // Route: the minimap line's
+    {0x067FA8F3, 0x067FA8F3, 0x067FA8F3}, // White
+    {0x95D04BEA, 0xD41CAB1D, 0xD41CAB1D}, // Yellow
+    {0x598C0DF7, 0x18343FD7, 0x18343FD7}, // Orange
+    {0x780B9EBB, 0xD85DC4C1, 0xD85DC4C1}, // Red
+    {0xD19F3DF6, 0x06F77286, 0x06F77286}, // Pink
+    {0x50EEBE42, 0x0CDCE4D3, 0x0CDCE4D3}, // Purple
+    {0x2601BEE4, 0x618870FF, 0x618870FF}, // Blue
+    {0xFD7C0139, 0x1D1F793F, 0x1D1F793F}, // Green
+    {0x291B1928, 0x561646E4, 0x7B587834}, // Race pink: the game's own
+};
+constexpr int kArrowColourCount = static_cast<int>(std::size(kArrowColours));
+// Which of the three each of the kind's 12 names is, in the order the walk finds them.
+constexpr std::uint8_t kNamePlaces[kNameSpots] = {1, 0, 1, 0, 0, 2, 1, 0, 0, 0, 1, 0};
+
+constexpr std::uint32_t n_coords = 0x03C09D00, // ENTITY::GET_ENTITY_COORDS
+                        n_ground = 0x03E85910; // MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD
+
+constexpr int kArrowMost = 67;       // of the game's icons
+constexpr int kLineMost = 384;       // route points read
+constexpr int kLayPerTick = 4;
+constexpr float kArrowSize = 2.0f;   // about 1.4 m wide
+constexpr float kHalfThick = 0.043f; // half the chevron's thin side at size 1
+constexpr float kFirst = 8.0f;       // metres ahead of the car where the arrows begin
+constexpr float kGone = 3.0f;        // an arrow this near is passed
+constexpr float kFadeOver = 8.0f;    // and fades out over this much before that
+constexpr float kOffLine = 0.75f;    // an arrow this far from the route's line is no longer on the route
+constexpr float kSmooth = 5.0f;      // an arrow's place and direction are taken over this much of the line either way
+constexpr float kProbeAbove = 2.0f, kGroundWithin = 3.0f; // a ground hit further from the route's height is a bridge or a roof
+constexpr float kNoGroundLift = 0.2f;
+constexpr int kFull = 8;             // strength steps
+constexpr std::uint64_t kStoppedMs = 10000;
+
+struct ArrowSet {
+    bool on = true, pulse = true;
+    int colour = 7, spacing = 5, reach = 200;
+};
+struct Arrow {
+    int slot = -1;  // the game's icon slot; -1: the record is free
+    float at[3]{};  // where the icon was made: a slot holding anything else is no longer ours
+    Point anchor;   // on the route's own line
+    Point pos;      // where it lies, before the ground: for laying it again once the road has loaded
+    float dx = 0.0f, dy = 0.0f;
+    float ahead = 0.0f; // metres ahead of the car, at the last look
+    bool grounded = false;
+    std::uint8_t phase = 0, shown = 0;
+};
+struct Want {
+    Point anchor, pos;
+    float dx, dy, ahead;
+};
+
+ArrowSet g_set;
+Arrow g_arrows[kArrowMost];
+Want g_wants[kArrowMost];
+int g_want_n = 0, g_want_next = 0;
+Point g_line[kLineMost];
+float g_line_at[kLineMost]; // metres along the line from its first point
+int g_line_n = 0;
+bool g_arrows_dead = false, g_arrows_live = false, g_driving = false, g_route = false, g_pending = false;
+int g_colour = -2;                         // the colour the kind holds: -1 the game's, -2 not looked at yet
+std::uint32_t* g_names[kNameSpots] = {};   // where our kind's colour names and kicks are, once found
+std::uint32_t* g_kicks[kKickSpots] = {};
+std::uint32_t g_names_was[kNameSpots] = {};
+int g_strength = 0, g_target = 0, g_serial = 0, g_reground = 0, g_arrows_out = 0;
+std::uint64_t g_set_read = 0, g_looked = 0, g_state_read = 0, g_layout_at = 0, g_still_since = 0, g_pulse_step = 0,
+              g_reground_at = 0;
+Point g_layout_car, g_still_at;
+
+float flat(Point a, Point b) { return std::hypot(a.x - b.x, a.y - b.y); }
+
+// --- the route's line ---
+
+// The waypoint's route as far as `reach` metres: the game's memory, so the caller is under a guard.
+bool read_line(float reach)
+{
+    g_line_n = 0;
+    auto* manager = *reinterpret_cast<std::uint8_t**>(g_base + kGpsPtrRva);
+    if (manager != reinterpret_cast<std::uint8_t*>(g_base + kGpsManagerRva))
+        return false;
+    auto* slot = *reinterpret_cast<std::uint8_t**>(manager + kGpsSlots);
+    if (!slot)
+        return false;
+    const std::int32_t count = *reinterpret_cast<std::int32_t*>(slot + kGpsCount);
+    if (count < 2 || count > kGpsMost)
+        return false;
+    const float* points = reinterpret_cast<const float*>(slot + kGpsPoints);
+    for (int i = 0; i < count && i < kLineMost; ++i) {
+        const Point p{points[i * 4], points[i * 4 + 1], points[i * 4 + 2]};
+        if (!(std::fabs(p.x) < 1e5f && std::fabs(p.y) < 1e5f && std::fabs(p.z) < 1e4f)) // false for NaN too
+            return false; // the game is writing it
+        g_line[i] = p;
+        g_line_at[i] = i ? g_line_at[i - 1] + std::hypot(p.x - g_line[i - 1].x, p.y - g_line[i - 1].y, p.z - g_line[i - 1].z) : 0.0f;
+        g_line_n = i + 1;
+        if (g_line_at[i] > reach)
+            break;
+    }
+    return g_line_n >= 2;
+}
+
+// The place `s` metres along the line.
+Point line_point(float s)
+{
+    float* end = g_line_at + g_line_n;
+    const float* next = std::upper_bound(g_line_at + 1, end - 1, s);
+    const int i = static_cast<int>(next - g_line_at) - 1;
+    const float length = g_line_at[i + 1] - g_line_at[i];
+    float t = length > 0.001f ? (s - g_line_at[i]) / length : 0.0f;
+    t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+    const Point a = g_line[i], b = g_line[i + 1];
+    return {a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t, a.z + (b.z - a.z) * t};
+}
+
+// How far along the line the place nearest `q` is, looking only from `least` to `most` metres along
+// and only at the line within 4 m of q's height (a road over the road is another place). `off` is
+// how far from the line q is, flat; huge when nothing was looked at.
+float along_line(Point q, float least, float most, float& off)
+{
+    float best = 1e18f, at = least;
+    float* end = g_line_at + g_line_n;
+    int i = static_cast<int>(std::lower_bound(g_line_at + 1, end, least) - g_line_at) - 1;
+    for (; i + 1 < g_line_n && g_line_at[i] <= most; ++i) {
+        const Point a = g_line[i], b = g_line[i + 1];
+        const float ex = b.x - a.x, ey = b.y - a.y, len2 = ex * ex + ey * ey;
+        float t = len2 > 1e-6f ? ((q.x - a.x) * ex + (q.y - a.y) * ey) / len2 : 0.0f;
+        t = t < 0.0f ? 0.0f : t > 1.0f ? 1.0f : t;
+        const float px = a.x + ex * t - q.x, py = a.y + ey * t - q.y, d2 = px * px + py * py;
+        if (d2 < best && std::fabs(a.z + (b.z - a.z) * t - q.z) < 4.0f) {
+            best = d2;
+            at = g_line_at[i] + (g_line_at[i + 1] - g_line_at[i]) * t;
+        }
+    }
+    off = std::sqrt(best);
+    return at;
+}
+
+// --- the game's icons ---
+
+// Natives new to x3GPS with the arrows: one that faults ends the arrows, not the routing.
+bool arrow_native(std::uint32_t native, Call& c)
+{
+    Frame frame{c.args, c.returns, c.count, 0};
+    if (guarded(g_base + native, &frame))
+        return true;
+    g_arrows_dead = true;
+    log("arrows: the native at %x faulted: no arrows until the game restarts", native);
+    return false;
+}
+
+std::uint8_t* icon_slot(int slot) { return reinterpret_cast<std::uint8_t*>(g_base + kIconSlotsRva + slot * kIconSlot); }
+
+// The slot still holds the icon we made. The game empties its icons at a new session and gives the
+// slots to its own, which must not be touched.
+bool ours(const Arrow& a)
+{
+    if (a.slot < 0 || a.slot >= kIconSlots || !*reinterpret_cast<void**>(icon_slot(a.slot)))
+        return false;
+    const float* held = reinterpret_cast<const float*>(icon_slot(a.slot) + kIconPlace);
+    return std::fabs(held[0] - a.at[0]) < 0.01f && std::fabs(held[1] - a.at[1]) < 0.01f && std::fabs(held[2] - a.at[2]) < 0.01f;
+}
+
+void take(Arrow& a)
+{
+    if (a.slot < 0)
+        return;
+    if (ours(a))
+        reinterpret_cast<void (*)(int, std::uint8_t, std::uint32_t, std::uint8_t)>(g_base + kIconRemoveRva)(a.slot, 0, 0, 1);
+    a.slot = -1;
+    --g_arrows_out;
+}
+
+void clear_arrows()
+{
+    for (Arrow& a : g_arrows)
+        take(a);
+    g_want_n = g_want_next = 0;
+}
+
+// The road under `p`: its height, and how much it rises per metre along (dx, dy) and to the right of it.
+bool ground_under(Point p, float dx, float dy, float& z, float& along, float& across)
+{
+    alignas(16) float found[4] = {};
+    alignas(16) float normal[8] = {};
+    Call c;
+    c.push_point({p.x, p.y, p.z + kProbeAbove});
+    c.push_u64(reinterpret_cast<std::uint64_t>(found));
+    c.push_u64(reinterpret_cast<std::uint64_t>(normal));
+    if (!arrow_native(n_ground, c) || !(c.returns[0] & 0xFF) || !std::isfinite(found[0]) || std::fabs(found[0] - p.z) > kGroundWithin)
+        return false;
+    z = found[0];
+    const float nx = normal[0], ny = normal[1], nz = normal[2], length = std::hypot(nx, ny, nz);
+    if (std::isfinite(length) && std::fabs(length - 1.0f) <= 0.05f && nz >= 0.5f) { // else no road's normal: level
+        along = -(nx * dx + ny * dy) / nz;
+        across = -(nx * dy - ny * dx) / nz;
+    }
+    return true;
+}
+
+// Makes the chevron of `a` from its pos and direction. False when the game has none to spare.
+bool lay(Arrow& a)
+{
+    if (*reinterpret_cast<std::uint32_t*>(g_base + kIconFreeRva) >= static_cast<std::uint32_t>(kIconSlots)
+        || *reinterpret_cast<std::uint32_t*>(g_base + kIconsInUseRva) >= static_cast<std::uint32_t>(kIconSlots - kIconSpare))
+        return false;
+    float z = a.pos.z + kNoGroundLift, along = 0.0f, across = 0.0f;
+    a.grounded = ground_under(a.pos, a.dx, a.dy, z, along, across);
+    if (g_arrows_dead)
+        return false;
+    // No road is steeper than 25 degrees, or rolls more than 12: more is a kerb's or a barrier's face.
+    along = along < -0.466f ? -0.466f : along > 0.466f ? 0.466f : along;
+    across = across < -0.213f ? -0.213f : across > 0.213f ? 0.213f : across;
+    const float c = 1.0f / std::sqrt(1.0f + along * along), l = 1.0f / std::sqrt(1.0f + along * along + across * across);
+    alignas(16) IconDesc d{};
+    d.kind = kOurChevron;
+    d.x[0] = a.dx * c, d.x[1] = a.dy * c, d.x[2] = along * c; // along the road
+    d.y[0] = (-a.dx * along - a.dy * across) * l, d.y[1] = (a.dx * across - a.dy * along) * l, d.y[2] = l; // the road's normal
+    d.z[0] = d.x[1] * d.y[2] - d.x[2] * d.y[1], d.z[1] = d.x[2] * d.y[0] - d.x[0] * d.y[2], d.z[2] = d.x[0] * d.y[1] - d.x[1] * d.y[0];
+    d.at[0] = d.at[3] = a.pos.x; // the game's own requests repeat x in the fourth place
+    d.at[1] = a.pos.y;
+    d.at[2] = z + 0.03f + kHalfThick * kArrowSize / l; // its underside just clear of the road
+    const int slot = reinterpret_cast<int (*)(const IconDesc*)>(g_base + kIconCreateRva)(&d);
+    if (slot < 0 || slot >= kIconSlots)
+        return false;
+    const std::uint32_t state = kStateShown;
+    const IconStates list{1, 1, &state, 0};
+    reinterpret_cast<void (*)(int, const IconStates*)>(g_base + kIconStateRva)(slot, &list);
+    reinterpret_cast<void (*)(int, float, int)>(g_base + kIconNumberRva)(slot, kArrowSize, 0);
+    a.slot = slot;
+    a.at[0] = d.at[0], a.at[1] = d.at[1], a.at[2] = d.at[2];
+    a.shown = kFull;
+    ++g_arrows_out;
+    return true;
+}
+
+// --- the colour ---
+
+// Where a kind's 12 colour names and 2 kicks are. False when its data is not as it was read.
+bool kind_spots(std::uint32_t kind, std::uint32_t** names, std::uint32_t** kicks)
+{
+    auto* table = *reinterpret_cast<std::uint8_t**>(g_base + kIconKindsRva);
+    const std::uint16_t kinds = *reinterpret_cast<std::uint16_t*>(g_base + kIconKindCountRva);
+    std::uint8_t* def = nullptr;
+    for (int i = 0; table && kinds <= 64 && i < kinds && !def; ++i)
+        if (*reinterpret_cast<std::uint32_t*>(table + i * 0x10) == kind)
+            def = *reinterpret_cast<std::uint8_t**>(table + i * 0x10 + 8);
+    if (!def || *reinterpret_cast<std::uint32_t*>(def + 0xC) != 1)
+        return false;
+    auto** parts = *reinterpret_cast<std::uint8_t***>(def + 0x10);
+    std::uint8_t* part = parts ? *parts : nullptr;
+    std::uint8_t* states = part ? *reinterpret_cast<std::uint8_t**>(part + 0x48) : nullptr;
+    const std::uint16_t state_count = part ? *reinterpret_cast<std::uint16_t*>(part + 0x50) : 0;
+    if (!states || state_count > 16)
+        return false;
+    int n = 0, k = 0;
+    for (int s = 0; s < state_count; ++s) {
+        auto* tracks = *reinterpret_cast<std::uint8_t**>(states + s * 0x10 + 8);
+        if (!tracks)
+            return false;
+        for (const int track : {0, 5, 6}) {
+            const std::uint32_t keys = *reinterpret_cast<std::uint32_t*>(tracks + track * 0x10 + 4);
+            auto* key = *reinterpret_cast<std::uint8_t**>(tracks + track * 0x10 + 8);
+            if (keys > 8 || (keys && !key))
+                return false;
+            for (std::uint32_t i = 0; i < keys; ++i, key += 0x18) {
+                if (track ? n + 2 > kNameSpots : k + 1 > kKickSpots)
+                    return false;
+                if (track) {
+                    names[n++] = reinterpret_cast<std::uint32_t*>(key + 0x10);
+                    names[n++] = reinterpret_cast<std::uint32_t*>(key + 0x14);
+                } else {
+                    kicks[k++] = reinterpret_cast<std::uint32_t*>(key + 0x10);
+                }
+            }
+        }
+    }
+    return n == kNameSpots && k == kKickSpots;
+}
+
+// Our chevron kind in colour `to`, or as the game made it (-1). Memory only: the game looks each
+// name up when it uses it.
+void colour(int to)
+{
+    if (g_colour == -2) { // find the kind's data once, and keep what the game had there
+        std::uint32_t* race_names[kNameSpots];
+        std::uint32_t* race_kicks[kKickSpots];
+        bool good = kind_spots(kOurChevron, g_names, g_kicks) && kind_spots(kRaceChevron, race_names, race_kicks);
+        for (int i = 0; good && i < kNameSpots; ++i)
+            good = std::find(std::begin(race_names), std::end(race_names), g_names[i]) == std::end(race_names);
+        for (int i = 0; good && i < kKickSpots; ++i)
+            good = (*g_kicks[i] == kKickGame || *g_kicks[i] == kKickNone) && g_kicks[i] != race_kicks[0] && g_kicks[i] != race_kicks[1];
+        if (!good) {
+            log("arrows: the chevron's colour data is not as expected: they stay the game's pink");
+            g_names[0] = nullptr;
+        } else {
+            for (int i = 0; i < kNameSpots; ++i)
+                g_names_was[i] = *g_names[i];
+        }
+    }
+    g_colour = to;
+    if (!g_names[0])
+        return;
+    for (int i = 0; i < kNameSpots; ++i)
+        *g_names[i] = to < 0 ? g_names_was[i] : kArrowColours[to][kNamePlaces[i]];
+    for (std::uint32_t* kick : g_kicks)
+        *kick = to < 0 ? kKickGame : kKickNone;
+}
+
+// --- each tick ---
+
+// Twice a second (ini_int reads the file only when it was written). True when the spacing or the
+// reach changed.
+bool arrow_settings(std::uint64_t now)
+{
+    if (g_set_read && now - g_set_read < 500)
+        return false;
+    g_set_read = now ? now : 1;
+    auto number = [](const wchar_t* name, int otherwise, int least, int most) {
+        const int value = ini_int(name, otherwise);
+        return value < least || value > most ? otherwise : value;
+    };
+    ArrowSet now_set;
+    now_set.on = option(L"arrows", true);
+    now_set.pulse = option(L"arrows_pulse", true);
+    now_set.colour = number(L"arrows_colour", 7, 0, kArrowColourCount - 1);
+    now_set.spacing = number(L"arrows_spacing", 5, 3, 10);
+    now_set.reach = number(L"arrows_distance", 200, 50, 600);
+    if (now_set.reach > (kArrowMost - 3) * now_set.spacing)
+        now_set.reach = (kArrowMost - 3) * now_set.spacing; // as far as the game's icons go
+    const bool changed = now_set.spacing != g_set.spacing || now_set.reach != g_set.reach; // what lays them afresh
+    g_set = now_set;
+    return changed;
+}
+
+// Which arrows are still on the route ahead, and where new ones are wanted.
+void layout(Point car)
+{
+    const float spacing = static_cast<float>(g_set.spacing), reach = static_cast<float>(g_set.reach);
+    if (!read_line(reach + 120.0f))
+        return; // no route to read just now: the arrows stay
+    float off = 0.0f, base = -1.0f, nearest = 1e9f;
+    const float here = along_line(car, 0.0f, 80.0f, off);
+    for (Arrow& a : g_arrows) {
+        if (a.slot < 0)
+            continue;
+        const float s = along_line(a.anchor, here + a.ahead - 30.0f, here + a.ahead + 10.0f, off);
+        a.ahead = s - here;
+        if (off > kOffLine || a.ahead < kGone || a.ahead > reach + spacing * 0.5f) {
+            take(a);
+        } else if (a.ahead < nearest) {
+            nearest = a.ahead;
+            base = s;
+        }
+    }
+    // Places a spacing apart, in step with the arrows that lie: those with no arrow yet are wanted.
+    const float first = here + kFirst, last = here + reach < g_line_at[g_line_n - 1] ? here + reach : g_line_at[g_line_n - 1];
+    float s = base < 0.0f ? first : base - std::floor((base - first) / spacing) * spacing;
+    g_want_n = g_want_next = 0;
+    for (; s <= last && g_want_n < kArrowMost; s += spacing) {
+        bool taken = false;
+        for (const Arrow& a : g_arrows)
+            taken = taken || (a.slot >= 0 && std::fabs(here + a.ahead - s) < spacing * 0.5f);
+        if (taken)
+            continue;
+        const Point before = line_point(s - kSmooth), on = line_point(s), after = line_point(s + kSmooth);
+        const float dx = after.x - before.x, dy = after.y - before.y, length = std::hypot(dx, dy);
+        if (length < 0.01f)
+            continue;
+        g_wants[g_want_n++] = {on,
+                               {(before.x + 2.0f * on.x + after.x) / 4.0f, (before.y + 2.0f * on.y + after.y) / 4.0f,
+                                (before.z + 2.0f * on.z + after.z) / 4.0f},
+                               dx / length, dy / length, s - here};
+    }
+    // An arrow laid where the road had not loaded yet is laid again once it has: two looked at, four times a second.
+    if (const std::uint64_t now = GetTickCount64(); now - g_reground_at >= 250) {
+        g_reground_at = now;
+        for (int tried = 0, i = 0; i < kArrowMost && tried < 2 && !g_arrows_dead; ++i) {
+            Arrow& a = g_arrows[g_reground = (g_reground + 1) % kArrowMost];
+            if (a.slot < 0 || a.grounded)
+                continue;
+            ++tried;
+            float z = 0.0f, along = 0.0f, across = 0.0f;
+            if (!ground_under(a.pos, a.dx, a.dy, z, along, across))
+                continue;
+            take(a);
+            lay(a);
+        }
+    }
+}
+
+// 15 times a second: whether arrows are to show, and the layout when the car moved.
+void look(std::uint64_t now)
+{
+    Call me;
+    if (!me.run(n_player_ped) || !(me.returns[0] | me.returns[1])) {
+        g_target = 0;
+        return;
+    }
+    if (now - g_state_read >= 250) {
+        g_state_read = now;
+        Call in;
+        in.push_u64(me.returns[0]); // an entity handle is two cells
+        in.push_u64(me.returns[1]);
+        in.push_u64(0);
+        in.push_u64(0);
+        in.push_u64(0);
+        g_driving = in.run(n_in_vehicle) && (in.returns[0] & 0xFF);
+        g_route = slot_flag(n_has, kWaypointSlot);
+        g_pending = slot_flag(n_pending, kWaypointSlot);
+    }
+    if (!g_driving || !g_route) {
+        g_target = 0;
+        return;
+    }
+    Call where;
+    where.push_u64(me.returns[0]);
+    where.push_u64(me.returns[1]);
+    where.push_u64(0);
+    if (!arrow_native(n_coords, where))
+        return;
+    const Point car{std::bit_cast<float>(static_cast<std::uint32_t>(where.returns[0])),
+                    std::bit_cast<float>(static_cast<std::uint32_t>(where.returns[0] >> 32)),
+                    std::bit_cast<float>(static_cast<std::uint32_t>(where.returns[1]))};
+    if (!(std::fabs(car.x) < 1e5f && std::fabs(car.y) < 1e5f))
+        return;
+    if (flat(car, g_still_at) > 1.0f) {
+        g_still_at = car;
+        g_still_since = now;
+    }
+    g_target = now - g_still_since < kStoppedMs ? kFull : 0; // stood still: they fade out
+    if (!g_target || g_pending)
+        return; // while the game plans, the arrows stay as they are
+    if (flat(car, g_layout_car) < 0.5f && now - g_layout_at < 500)
+        return;
+    g_layout_car = car;
+    g_layout_at = now;
+    layout(car);
+}
+
+void arrows_step()
+{
+    const std::uint64_t now = GetTickCount64();
+    const bool changed = arrow_settings(now);
+    if (!g_set.on) {
+        if (g_arrows_live) {
+            clear_arrows();
+            colour(-1);
+            g_arrows_live = false;
+            log("arrows: off");
+        }
+        return;
+    }
+    if (!g_arrows_live) {
+        for (const IconSig& sig : kIconSigs)
+            if (std::memcmp(reinterpret_cast<void*>(g_base + sig.rva), sig.bytes, sizeof sig.bytes)) {
+                g_arrows_dead = true;
+                log("arrows: the game's icon code is not the one this was written for: no arrows");
+                return;
+            }
+        g_arrows_live = true;
+        log("arrows: on, %d m apart as far as %d m", g_set.spacing, g_set.reach);
+    }
+    if (changed)
+        clear_arrows(); // laid afresh with the new spacing and reach
+    if (g_colour != g_set.colour)
+        colour(g_set.colour);
+    if (now - g_looked >= 66) {
+        g_looked = now;
+        look(now);
+    }
+    if (g_target)
+        for (int laid = 0; laid < kLayPerTick && g_want_next < g_want_n && !g_arrows_dead; ++g_want_next, ++laid) {
+            Arrow* a = std::find_if(std::begin(g_arrows), std::end(g_arrows), [](const Arrow& r) { return r.slot < 0; });
+            const Want& w = g_wants[g_want_next];
+            if (a == std::end(g_arrows))
+                break;
+            a->anchor = w.anchor, a->pos = w.pos, a->dx = w.dx, a->dy = w.dy, a->ahead = w.ahead;
+            a->phase = static_cast<std::uint8_t>(g_serial++ % 10);
+            if (!lay(*a)) { // the game has none to spare: asked again at the next layout
+                g_want_n = 0;
+                break;
+            }
+        }
+    // The race's wave: each arrow pulses once a second, a tenth of a second after the one before it.
+    if (const std::uint64_t step = now / 100; step != g_pulse_step) {
+        g_pulse_step = step;
+        const std::uint32_t state = kStatePulse;
+        const IconStates list{1, 1, &state, 0};
+        for (const Arrow& a : g_arrows)
+            if (g_set.pulse && a.slot >= 0 && a.shown && a.phase == step % 10 && ours(a)) {
+                reinterpret_cast<void (*)(int, const IconStates*)>(g_base + kIconStateRva)(a.slot, &list);
+                reinterpret_cast<void (*)(int, float, int)>(g_base + kIconNumberRva)(a.slot, kArrowSize, 0);
+            }
+    }
+    // Strength: all of them fade together when they go or come, and each fades as the car reaches it.
+    if (g_strength != g_target)
+        g_strength += g_target > g_strength ? 1 : -1;
+    for (Arrow& a : g_arrows) {
+        if (a.slot < 0)
+            continue;
+        const float share = (a.ahead - kGone) / kFadeOver;
+        const int near_step = share >= 1.0f ? kFull : share <= 0.0f ? 0 : static_cast<int>(std::ceil(share * kFull));
+        const int want = near_step < g_strength ? near_step : g_strength;
+        if (want == a.shown)
+            continue;
+        if (ours(a))
+            reinterpret_cast<void (*)(int, float)>(g_base + kIconFadeRva)(a.slot, static_cast<float>(want) / kFull);
+        a.shown = static_cast<std::uint8_t>(want);
+    }
+    if (!g_strength && !g_target && g_arrows_out)
+        clear_arrows();
+}
+
+// The arrows read the game's memory and call its icon code: a fault in either ends them, with the
+// arrows already out left where they are.
+void arrows_tick()
+{
+    if (g_arrows_dead)
+        return;
+    __try {
+        arrows_step();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_arrows_dead = true;
+        log("arrows: a fault in the game's icons or route: no arrows until the game restarts");
+    }
+}

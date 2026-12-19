@@ -8,6 +8,7 @@
 // pin itself stays where the player put it.
 #include <windows.h>
 
+#include <algorithm>
 #include <bit>
 #include <cmath>
 #include <cstdarg>
@@ -79,13 +80,63 @@ struct Point {
     float x = 0.0f, y = 0.0f, z = 0.0f;
 };
 
-// Settings, read again at every route request so a change needs no restart. The menu writes the
-// same file.
+// Settings: a change needs no restart, and the menu writes the same file. Reading the file is slow
+// (it is opened and parsed for every value, which cost the tick 0.4 ms on average), so each value is
+// kept and read again only after the file was written: twice a second it is asked when that was.
+// The route hook's thread reads settings too, hence the lock.
 std::wstring g_ini;
-bool option(const wchar_t* name, bool otherwise)
+SRWLOCK g_ini_lock = SRWLOCK_INIT;
+
+// Goes up each time the file is seen to have been written.
+std::uint32_t ini_generation()
 {
-    return GetPrivateProfileIntW(L"x3gps", name, otherwise, g_ini.c_str()) != 0;
+    static std::uint64_t looked = 0;
+    static FILETIME written{};
+    static std::uint32_t generation = 1;
+    AcquireSRWLockExclusive(&g_ini_lock);
+    if (const std::uint64_t now = GetTickCount64(); now - looked >= 500 || !looked) {
+        looked = now ? now : 1;
+        WIN32_FILE_ATTRIBUTE_DATA file{};
+        GetFileAttributesExW(g_ini.c_str(), GetFileExInfoStandard, &file); // no file: all zero, as before
+        if (CompareFileTime(&file.ftLastWriteTime, &written)) {
+            written = file.ftLastWriteTime;
+            ++generation;
+        }
+    }
+    const std::uint32_t now_generation = generation;
+    ReleaseSRWLockExclusive(&g_ini_lock);
+    return now_generation;
 }
+
+// `name` is a string literal: values are kept by its address.
+int ini_int(const wchar_t* name, int otherwise)
+{
+    struct Kept {
+        const wchar_t* name;
+        int otherwise, value;
+        std::uint32_t generation;
+    };
+    static Kept kept[32];
+    static int count = 0;
+    const std::uint32_t generation = ini_generation();
+    AcquireSRWLockExclusive(&g_ini_lock);
+    Kept* k = std::find_if(kept, kept + count, [&](const Kept& e) { return e.name == name && e.otherwise == otherwise; });
+    if (k == kept + count && count < static_cast<int>(std::size(kept)))
+        kept[count++] = {name, otherwise, 0, 0};
+    int value = 0;
+    if (k < kept + count && k->generation == generation) {
+        value = k->value;
+    } else {
+        value = static_cast<int>(GetPrivateProfileIntW(L"x3gps", name, otherwise, g_ini.c_str()));
+        if (k < kept + count) {
+            k->value = value;
+            k->generation = generation;
+        }
+    }
+    ReleaseSRWLockExclusive(&g_ini_lock);
+    return value;
+}
+bool option(const wchar_t* name, bool otherwise) { return ini_int(name, otherwise) != 0; }
 
 std::uintptr_t g_base = 0;
 std::FILE* g_log = nullptr;
@@ -149,7 +200,7 @@ void log(const char* format, ...)
 }
 
 // avoid_highways: 0 never, 1 on a bicycle or a scooter, 2 in every vehicle.
-int avoid_highways() { return static_cast<int>(GetPrivateProfileIntW(L"x3gps", L"avoid_highways", 1, g_ini.c_str())); }
+int avoid_highways() { return ini_int(L"avoid_highways", 1); }
 
 // The settings as bits: 1 best side, 2 wrong-way roads allowed, 4 shortest distance, 8 no highways
 // (now, for the vehicle the player is in).
@@ -625,13 +676,13 @@ void small_bike()
 // change of the line.
 void test_pin()
 {
-    static std::uint64_t read = 0;
+    static std::uint32_t read = 0;
     static wchar_t was[48] = L"";
     wchar_t now[48];
-    const std::uint64_t at = GetTickCount64();
-    if (at - read < 500)
+    const std::uint32_t generation = ini_generation();
+    if (generation == read) // the file was not written since
         return;
-    read = at;
+    read = generation;
     float x = 0.0f, y = 0.0f;
     GetPrivateProfileStringW(L"x3gps", L"test_pin", L"", now, 48, g_ini.c_str());
     if (!std::wcscmp(now, was) || std::swscanf(now, L"%f %f", &x, &y) != 2)
@@ -695,7 +746,7 @@ void minimap()
         return;
     g_zoom_read = at;
     auto setting = [](const wchar_t* name) {
-        const int percent = static_cast<int>(GetPrivateProfileIntW(L"x3gps", name, 100, g_ini.c_str()));
+        const int percent = ini_int(name, 100);
         return percent < 20 || percent > 500 ? 100 : percent;
     };
     const int foot = setting(L"minimap_zoom"), driving = setting(L"minimap_zoom_driving");
@@ -718,6 +769,8 @@ void minimap()
     if (!zoom(want))
         log("the minimap's config was not there to change");
 }
+
+#include "arrows.inc" // the route arrows
 
 // --- the tick ---
 //
@@ -743,6 +796,34 @@ std::atomic<bool> g_tick_seen[std::size(kTickNatives)] = {};
 std::atomic_flag g_ticking = ATOMIC_FLAG_INIT;
 std::atomic<std::uint64_t> g_ticked{0};
 
+// What the tick costs the game's thread, in the log once a minute: the whole of it and the arrows' part.
+std::int64_t clock_now()
+{
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return now.QuadPart;
+}
+void tick_cost(double whole, double arrows, std::uint64_t at)
+{
+    static double sum = 0.0, worst = 0.0, arrows_sum = 0.0, arrows_worst = 0.0;
+    static int ticks = 0;
+    static std::uint64_t said = 0;
+    sum += whole, arrows_sum += arrows, ++ticks;
+    worst = whole > worst ? whole : worst;
+    arrows_worst = arrows > arrows_worst ? arrows : arrows_worst;
+    if (at - said < 60000)
+        return;
+    LARGE_INTEGER per_second;
+    QueryPerformanceFrequency(&per_second);
+    const double us = 1e6 / static_cast<double>(per_second.QuadPart);
+    if (said)
+        log("tick: %.1f us mean, %.0f us worst; of which arrows %.1f us mean, %.0f us worst, %d out (%d ticks)", sum / ticks * us,
+            worst * us, arrows_sum / ticks * us, arrows_worst * us, g_arrows_out, ticks);
+    said = at;
+    sum = worst = arrows_sum = arrows_worst = 0.0;
+    ticks = 0;
+}
+
 void tick_from(void* caller, int which)
 {
     static thread_local bool inside = false; // the tick calls natives itself
@@ -753,12 +834,17 @@ void tick_from(void* caller, int which)
         return;
     g_ticked = at;
     inside = true;
+    const std::int64_t began = clock_now();
     if (!g_tick_seen[which].exchange(true))
         log("ticks come from %s", kTickNatives[which].name);
     test_pin();
     small_bike(); // before on_tick, which plans again when it changes the settings
     on_tick();
     minimap();
+    const std::int64_t before_arrows = clock_now();
+    arrows_tick();
+    const std::int64_t after = clock_now();
+    tick_cost(static_cast<double>(after - began), static_cast<double>(after - before_arrows), at);
     inside = false;
     g_ticking.clear();
 }

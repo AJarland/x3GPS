@@ -26,6 +26,11 @@ const wchar_t* const kLabels[] = {
     L"Avoid highways",
     L"Minimap zoom on foot",
     L"Minimap zoom driving",
+    L"Route arrows on the road",
+    L"Arrow colour",
+    L"Arrow spacing",
+    L"Arrow distance",
+    L"Arrows pulse",
 };
 constexpr int kRows = static_cast<int>(std::size(kLabels));
 
@@ -40,6 +45,15 @@ constexpr Preset kPresets[] = {
     {L"Shortest", {1, 1, 1}},
     {L"Legal", {0, 1, 0}},
 };
+// The arrows' colours, in the order of arrows.inc's kArrowColours.
+const wchar_t* const kArrowColours[] = {L"Route", L"White", L"Yellow", L"Orange", L"Red", L"Pink", L"Purple", L"Blue", L"Green", L"Race pink"};
+constexpr int kArrowColourCount = static_cast<int>(std::size(kArrowColours));
+// A row that is a number: its setting, default, least, most and step. Rows 9 and 10.
+struct Number {
+    const wchar_t* name;
+    int otherwise, least, most, step;
+};
+constexpr Number kArrowNumbers[] = {{L"arrows_spacing", 5, 3, 10, 1}, {L"arrows_distance", 200, 50, 600, 50}};
 const wchar_t* const kHighways[] = {L"Off", L"Bicycles, scooters", L"Always"}; // avoid_highways 0, 1, 2
 constexpr int kPresetCount = static_cast<int>(std::size(kPresets));
 
@@ -56,13 +70,19 @@ void set(const wchar_t* name, int value)
     WritePrivateProfileStringW(L"x3gps", name, text, x3gps_ini());
 }
 
-// Which preset the switches are, or -1.
 int highways()
 {
     const int value = get(L"avoid_highways", 1);
     return value < 0 || value > 2 ? 1 : value;
 }
 
+int arrow_colour()
+{
+    const int value = get(L"arrows_colour", 7);
+    return value < 0 || value >= kArrowColourCount ? 7 : value;
+}
+
+// Which preset the switches are, or -1.
 int preset()
 {
     for (int p = 0; p < kPresetCount; ++p) {
@@ -87,9 +107,19 @@ void change(int by)
         set(kToggles[g_row - 1], !get(kToggles[g_row - 1], kToggleDefaults[g_row - 1]));
     } else if (g_row == 4) {
         set(L"avoid_highways", (highways() + by + 3) % 3);
-    } else {
+    } else if (g_row <= 6) {
         const int percent = get(kZooms[g_row - 5], 100) / kZoomStep * kZoomStep + by * kZoomStep;
         set(kZooms[g_row - 5], percent < kZoomLeast ? kZoomLeast : percent > kZoomMost ? kZoomMost : percent);
+    } else if (g_row == 7) {
+        set(L"arrows", !get(L"arrows", 1));
+    } else if (g_row == 8) {
+        set(L"arrows_colour", (arrow_colour() + by + kArrowColourCount) % kArrowColourCount);
+    } else if (g_row == 11) {
+        set(L"arrows_pulse", !get(L"arrows_pulse", 1));
+    } else {
+        const Number& n = kArrowNumbers[g_row - 9];
+        const int value = get(n.name, n.otherwise) + by * n.step;
+        set(n.name, value < n.least ? n.least : value > n.most ? n.most : value);
     }
 }
 
@@ -102,8 +132,16 @@ void value_text(int row, wchar_t* out, std::size_t size)
         std::swprintf(out, size, L"%ls", get(kToggles[row - 1], kToggleDefaults[row - 1]) ? L"ON" : L"OFF");
     } else if (row == 4) {
         std::swprintf(out, size, L"‹ %ls ›", kHighways[highways()]);
-    } else {
+    } else if (row <= 6) {
         std::swprintf(out, size, L"‹ %d%% ›", get(kZooms[row - 5], 100));
+    } else if (row == 7) {
+        std::swprintf(out, size, L"%ls", get(L"arrows", 1) ? L"ON" : L"OFF");
+    } else if (row == 8) {
+        std::swprintf(out, size, L"‹ %ls ›", kArrowColours[arrow_colour()]);
+    } else if (row == 11) {
+        std::swprintf(out, size, L"%ls", get(L"arrows_pulse", 1) ? L"ON" : L"OFF");
+    } else {
+        std::swprintf(out, size, L"‹ %d m ›", get(kArrowNumbers[row - 9].name, kArrowNumbers[row - 9].otherwise));
     }
 }
 
@@ -210,7 +248,7 @@ void paint(HDC screen)
         r.right -= px(14);
         wchar_t value[48];
         value_text(row, value, std::size(value));
-        const bool off = row == 4 ? !highways() : row >= 1 && row <= 3 && !get(kToggles[row - 1], kToggleDefaults[row - 1]);
+        const bool off = row == 11 ? !get(L"arrows_pulse", 1) : row == 7 ? !get(L"arrows", 1) : row == 4 ? !highways() : row >= 1 && row <= 3 && !get(kToggles[row - 1], kToggleDefaults[row - 1]);
         SetTextColor(dc, chosen ? RGB(0, 0, 0) : kText);
         DrawTextW(dc, kLabels[row], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SetTextColor(dc, chosen ? RGB(0, 0, 0) : off ? kDim : kAccent);

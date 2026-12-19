@@ -6,8 +6,8 @@
   <img src="https://img.shields.io/badge/license-MIT-008cff" alt="MIT licence">
 </p>
 
-x3GPS makes the map's GPS take a sensible way to your waypoint, and lets you set the minimap's
-zoom. It is one DLL with its own in-game menu: no script extender, nothing else to install.
+x3GPS makes the map's GPS take a sensible way to your waypoint, lays arrows on the road along
+the route, and lets you set the minimap's zoom. It is one DLL with its own in-game menu: no script extender, nothing else to install.
 
 <p align="center"><img src="docs/x3gps-menu.png" alt="The x3GPS menu" width="460"></p>
 
@@ -21,6 +21,9 @@ Measured in the game: two pins 12 m apart on the same street gave routes of 1321
 - **Route to the better side of the pin.** If a spot a few metres from your pin can be reached by a
   much shorter route, the route goes there. Your pin stays where you put it.
 - **Shortest distance, not quickest.** Plans by metres, not by time.
+- **Route arrows on the road.** While you drive, the game's own race chevrons lie along the route
+  to your waypoint, so you can follow it without watching the minimap. Pick their colour, how far
+  apart they are and how far ahead they reach, and whether they pulse or lie still.
 - **Minimap zoom.** One zoom on foot and one while driving, from 30% (far) to 300% (close) of the
   game's own.
 
@@ -43,8 +46,9 @@ pulls back further still as you pick up speed.
 ## Install
 
 1. Download the zip from [Releases](https://github.com/Alexr03/x3GPS/releases/latest) and unzip it.
-2. Drag `x3GPS.dll` into larp's mods folder, `%LOCALAPPDATA%\larp\mods` (make the
-   folder if it is not there).
+2. Drag `x3GPS.dll` into your runner's mods folder (make the folder if it is not there):
+   - Vodka 0.7.0 and later: `mods` beside `vodka.exe`.
+   - larp, and Vodka before 0.7.0: `%LOCALAPPDATA%\larp\mods`.
 3. Start the game and press **Home**.
 
 AmericasLauncher can do this for you: Mods, Browse Portwatch mods, x3GPS, Review install.
@@ -79,6 +83,9 @@ A fresh install starts on Smart.
 **Avoid highways** is a row of its own: Off, Bicycles and scooters, or Always. When the pin or you
 are on a highway and there is no other way, the route uses the highway after all.
 
+**Route arrows** have five rows: on or off, colour, spacing, distance, and pulse. With the pulse
+off the arrows lie still.
+
 ## Settings file
 
 The menu saves to `x3gps.ini`, beside the DLL (it makes the file when you first change a setting;
@@ -94,6 +101,11 @@ within half a second.
 | `avoid_highways` | 1 | Keeps routes off highways: 0 never, 1 on a bicycle or a scooter, 2 in every vehicle. |
 | `minimap_zoom` | 100 | Minimap zoom on foot, in percent. 200 is twice as close, 50 shows twice as far. |
 | `minimap_zoom_driving` | 100 | The same while in a vehicle. |
+| `arrows` | 1 | 1 lays arrows on the road along the route to your waypoint. |
+| `arrows_colour` | 7 | 0 Route, 1 White, 2 Yellow, 3 Orange, 4 Red, 5 Pink, 6 Purple, 7 Blue, 8 Green, 9 Race pink. |
+| `arrows_spacing` | 5 | Metres from one arrow to the next, 3 to 10. |
+| `arrows_distance` | 200 | How far ahead the arrows reach, 50 to 600 m. The game has about 67 arrows to give, so 5 m apart they reach 320 m. |
+| `arrows_pulse` | 1 | 1 pulses the arrows in a wave that runs away from you; 0 leaves them still. |
 
 ## Good to know
 
@@ -103,6 +115,9 @@ within half a second.
 - **Bicycles and scooters are told apart by a guess.** A bicycle is what the game calls one; a
   scooter is a motorbike with a top speed under 30 m/s. Neither has been tried in the game yet:
   `x3gps.log` says what each vehicle was taken for.
+- **The arrows show only in a vehicle, for your own waypoint's route.** They fade out when you
+  have stood still for ten seconds. Where the road ahead has not loaded yet they lie a little
+  above the route until it has.
 - **Made for your own waypoint.** Routes that missions set have not been tried with it.
 - **The menu is a panel laid over the game's window.** A recording of the game alone does not show
   it.
@@ -123,10 +138,14 @@ works and what is known of the game's GPS.
 
 ## Releases
 
-Set the version in `CMakeLists.txt`, then push a branch named `release/<version>`. The workflow
-builds the DLL and publishes `x3GPS-v<version>.zip` as release `v<version>`.
+Set the version in `CMakeLists.txt`, add its section to [CHANGELOG.md](CHANGELOG.md), then push a
+branch named `release/<version>`. The workflow builds the DLL and publishes
+`x3GPS-v<version>.zip` as release `v<version>`, with that section as the release's notes.
 
 ## Licence
 
-MIT, see [LICENSE](LICENSE). The title above is set in Chakra Petch and Barlow, both under the SIL
+MIT, see [LICENSE](LICENSE). How the game's road chevrons work (its icon slots and functions, the
+chevron's colour names, where the route's points are) was learnt from
+[Route Arrows](https://github.com/SpysyWeeb/route-arrows) by SpysyWeeb, also MIT; the arrows' code
+here is x3GPS's own. The title above is set in Chakra Petch and Barlow, both under the SIL
 Open Font License.
