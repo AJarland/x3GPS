@@ -29,7 +29,28 @@ refused, not patched).
   the same pin's route again it gets the same answer; a new pin, or none, removes the blip.
 - **Natives.** Called at their handlers' addresses (`n_...` in `x3gps.cpp`), each under a guard: a
   fault is logged, gives back the natives' lock and turns x3GPS off until the game restarts.
-- **The tick.** With no script extender to give one, the tick rides on three natives the game's
+- **A script extender's tick.** When `ViceHook.dll` is loaded and exports `scriptRegister` and
+  `scriptWait` (ViceHook's own; VISE's compat layer ships one too), x3GPS registers a script there
+  and ticks from it every 16 ms, and detours no native for the tick. The exports are found by name
+  at run time. The DLL appears after x3GPS: ten seconds are allowed for it, and two minutes when
+  `vise_core.dll` is loaded, since VISE 0.9.0 attached its `ViceHook.dll` more than two seconds
+  after the title's code was there (2026-12-19). Seen by Solilord with ViceHook 0.3.5 on x3GPS
+  0.2.0 (PR #2), and on 2026-12-19 with VISE 0.9.0's `ViceHook.dll` under Vodka (routes, better side,
+  zoom and arrows all ran); not yet seen across ViceHook's reload key.
+  Beside VISE the own tick natives were detoured and gave no tick at all (the same was reported
+  beside ViceHook); why is not known. When no own tick comes in five minutes the log says how
+  often the tick natives were called from outside the title, and from which module. If the script never runs, the log says so after five minutes and there is no tick:
+  the own detours are not installed late, since that would bring the clash back.
+- **While the game is paused.** No script runs on the pause map, so neither tick comes (seen
+  2026-12-19 with ViceHook's: a setting changed on the map did not replan until the map was
+  closed). The title function at RVA `0xB0C990` runs on the main thread every frame, paused or
+  not: it is the one that leaves the game's update out while paused, and x3Vice's address table
+  has it as `pause_safe_tick` (x3Vice redirects the call to it, x3GPS detours its first six
+  bytes, so the two do not meet). When no tick has come for half a second it plans the pin's
+  route again after a change of settings, with `MAP::IS_WAYPOINT_ACTIVE` and the route start only.
+  The better side waits for the next script tick, which plans once more in full. Seen in the
+  game on 2026-12-19, beside VISE: six changes on the map each planned again, no fault.
+- **The tick.** With no script extender loaded to give one, the tick rides on three natives the game's
   scripts call all the time (`kTickNatives`): their handlers are detoured, and a call that comes
   from the title's own code runs the tick first, at most 60 times a second. `x3gps.log` names the
   native the ticks come from. PLAYER_PED_ID is

@@ -4,6 +4,26 @@ What is new, changed and fixed in each release of x3GPS. The release workflow pu
 version's section here as that release's notes, so add the section before pushing the release
 branch.
 
+## 0.3.1
+
+### Changed
+
+- **Ticks from ViceHook when it is loaded.** With `ViceHook.dll` in the game (ViceHook's own, or
+  the one VISE brings) x3GPS runs on its script thread and no longer detours natives for its
+  tick, which is where it got in the way of other mods. Without one it ticks as before.
+  `x3gps.log` says which. x3GPS still needs no script extender. Thanks to @Solilord (#2).
+- `x3gps.log` says so when x3GPS's own tick has not come within five minutes, and where the
+  game's natives were being called from instead.
+
+### Fixed
+
+- **No better side, minimap zoom or arrows beside VISE or ViceHook.** With a script extender in
+  the game x3GPS's own tick never came, so only the routing rules worked. It now ticks from the
+  extender, as above.
+- **Settings changed on the pause map.** The route to your pin is now planned again at once,
+  where before it changed only when the map was closed. The better-side search still waits until
+  the game runs again.
+
 ## 0.3.0
 
 ### New

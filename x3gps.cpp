@@ -1,5 +1,6 @@
 // x3GPS: makes the map's GPS take the shortest way to a waypoint. A standalone DLL for larp's mods
-// folder, build 1.0.2.1: it needs no script extender, and menu.cpp is its own in-game menu.
+// folder, build 1.0.2.1: it needs no script extender (it ticks from one that is loaded, see "the
+// tick"), and menu.cpp is its own in-game menu.
 //
 // The game routes to the road node nearest the pin, and a node a few metres away on the other
 // carriageway can be reached by a route half as long (README.md has the measurements). So when the
@@ -478,6 +479,7 @@ std::uint64_t g_trial_began = 0, g_trials_began = 0, g_settings_read = 0, g_aske
 bool g_clear = false; // a trial was clearly the better side
 bool g_have_job = false;         // g_job is a waypoint's request
 std::uint32_t g_settings = ~0u;  // as last seen by the tick
+std::uint32_t g_paused_plan = ~0u; // the settings paused_tick last planned for, ~0 when it has not since a script's tick
 
 Point trial_point(int trial)
 {
@@ -516,6 +518,8 @@ void finish()
 
 void on_tick()
 {
+    const bool paused_plan = g_paused_plan != ~0u; // that plan was the route alone: do it over, with the better side
+    g_paused_plan = ~0u;
     AcquireSRWLockExclusive(&g_seen_lock);
     const bool fresh = g_seen.fresh;
     if (fresh) {
@@ -545,6 +549,7 @@ void on_tick()
                 now & 4 ? "shortest" : "quickest", now & 8 ? "avoided" : "allowed");
         g_settings = now;
     }
+    changed = changed || paused_plan;
     if (g_phase == Phase::Idle && !g_helper && !(changed && g_have_job))
         return;
 
@@ -639,6 +644,32 @@ void on_tick()
         else
             finish();
     }
+}
+
+// While the game is paused no script runs, so no tick comes, and a setting changed on the pause map
+// would not show in the pin's route until the map was closed. This is the part of the tick that needs
+// no script, run from the game's frame function (see "the tick while the game is paused"): twice a
+// second, when the settings are not the ones the route was last planned for, plan the pin's route
+// again. Only the route to the pin itself: the better side makes a blip, which waits for a script.
+void paused_tick()
+{
+    static std::uint64_t read = 0;
+    const std::uint64_t at = GetTickCount64();
+    if (at - read < 500 || g_settings == ~0u)
+        return;
+    read = at;
+    const std::uint32_t now = settings();
+    if (now == (g_paused_plan != ~0u ? g_paused_plan : g_settings))
+        return;
+    AcquireSRWLockExclusive(&g_seen_lock);
+    const Seen pin = g_seen; // the pin may have been set on this very map: g_job is as old as the last script tick
+    ReleaseSRWLockExclusive(&g_seen_lock);
+    Call active;
+    if (!pin.manager || !active.run(n_waypoint_active) || !(active.returns[0] & 0xFF))
+        return;
+    g_paused_plan = now;
+    ask(pin, kWaypointSlot, pin.waypoint);
+    log("settings changed while the game is paused: planning again");
 }
 
 // Twice a second: whether the player's vehicle is a bicycle or a scooter. No route is planned on
@@ -774,8 +805,8 @@ void minimap()
 
 // --- the tick ---
 //
-// There is no script extender to give one, so the tick rides on natives the game's own scripts call
-// all the time: their handlers are detoured (never PLAYER_PED_ID, which other mods such as PandaMart
+// With no script extender loaded to give one (see "a script extender's tick" below), the tick rides
+// on natives the game's own scripts call all the time: their handlers are detoured (never PLAYER_PED_ID, which other mods such as PandaMart
 // detour too; two detours on it recursed to a stack overflow), and a call that comes from the title's code (the script
 // VM, so a script is current) runs the tick first, at most 60 times a second and on one thread at a
 // time. Calls from other mods come from outside the title and pass straight through.
@@ -795,6 +826,9 @@ Handler g_tick_original[std::size(kTickNatives)] = {};
 std::atomic<bool> g_tick_seen[std::size(kTickNatives)] = {};
 std::atomic_flag g_ticking = ATOMIC_FLAG_INIT;
 std::atomic<std::uint64_t> g_ticked{0};
+std::atomic<std::uint64_t> g_script_ticked{0}; // when a tick last ran, from either source: none for a while means paused
+std::atomic<int> g_outside_calls{0};           // calls of the tick natives that did not come from the title,
+std::atomic<void*> g_outside_caller{nullptr};  // and where the last one came from: for the log when no tick comes
 
 // What the tick costs the game's thread, in the log once a minute: the whole of it and the arrows' part.
 std::int64_t clock_now()
@@ -824,19 +858,11 @@ void tick_cost(double whole, double arrows, std::uint64_t at)
     ticks = 0;
 }
 
-void tick_from(void* caller, int which)
+// One tick. Its caller sees that only one runs at a time, on a thread where natives may be called.
+void tick(std::uint64_t at)
 {
-    static thread_local bool inside = false; // the tick calls natives itself
-    if (inside || g_dead || reinterpret_cast<std::uintptr_t>(caller) - g_base >= native_hook::kImageSize)
-        return;
-    const std::uint64_t at = GetTickCount64();
-    if (at - g_ticked < 16 || g_ticking.test_and_set())
-        return;
-    g_ticked = at;
-    inside = true;
+    g_script_ticked = at;
     const std::int64_t began = clock_now();
-    if (!g_tick_seen[which].exchange(true))
-        log("ticks come from %s", kTickNatives[which].name);
     test_pin();
     small_bike(); // before on_tick, which plans again when it changes the settings
     on_tick();
@@ -845,6 +871,26 @@ void tick_from(void* caller, int which)
     arrows_tick();
     const std::int64_t after = clock_now();
     tick_cost(static_cast<double>(after - began), static_cast<double>(after - before_arrows), at);
+}
+
+void tick_from(void* caller, int which)
+{
+    static thread_local bool inside = false; // the tick calls natives itself
+    if (inside || g_dead)
+        return;
+    if (reinterpret_cast<std::uintptr_t>(caller) - g_base >= native_hook::kImageSize) {
+        ++g_outside_calls;
+        g_outside_caller = caller;
+        return;
+    }
+    const std::uint64_t at = GetTickCount64();
+    if (at - g_ticked < 16 || g_ticking.test_and_set())
+        return;
+    g_ticked = at;
+    inside = true;
+    if (!g_tick_seen[which].exchange(true))
+        log("ticks come from %s", kTickNatives[which].name);
+    tick(at);
     inside = false;
     g_ticking.clear();
 }
@@ -865,6 +911,79 @@ std::wstring beside(const wchar_t* file)
     GetModuleFileNameW(g_self, path, MAX_PATH);
     std::wstring dir(path);
     return dir.substr(0, dir.find_last_of(L'\\') + 1) + file;
+}
+
+// --- the tick while the game is paused ---
+//
+// This title function runs on the game's main thread every frame, paused or not: it is the one that
+// leaves the game's update out while paused (x3Vice's address table has it as pause_safe_tick). When
+// no script tick has come for half a second it runs paused_tick. Detoured at its start, which leaves
+// alone the call to it that x3Vice redirects.
+constexpr std::uint32_t kFrameRva = 0x00B0C990;
+constexpr std::size_t kFrameStolen = 6; // push rsi; push rdi; sub rsp, 28h
+constexpr std::uint64_t kFrameHash = 0x8f010f00e3b4ee83ULL; // FNV-1a 64 of those bytes
+void (*g_frame)() = nullptr;
+
+void frame_hook()
+{
+    while (!g_frame) // called between the patch and the store of what it returned
+        _mm_pause();
+    if (!g_dead && GetTickCount64() - g_script_ticked > 500 && !g_ticking.test_and_set()) {
+        paused_tick();
+        g_ticking.clear();
+    }
+    g_frame();
+}
+
+// --- a script extender's tick ---
+//
+// ViceHook runs a function registered with it on the game's script thread, and VISE ships a
+// ViceHook.dll with the same two exports. When one is loaded the tick comes from there and no native
+// is detoured for it: those detours are where x3GPS and other mods get in each other's way. The
+// exports are looked up by name in the running game, so x3GPS links to neither and runs without them.
+using ScriptWait = void (*)(DWORD);
+using ScriptRegister = void (*)(HMODULE, void (*)());
+ScriptWait g_extender_wait = nullptr;
+std::atomic<bool> g_extender_ticked{false};
+
+void extender_script()
+{
+    log("ticks come from ViceHook's script thread");
+    g_extender_ticked = true;
+    for (int idle = 0; idle < 1000;) {
+        if (!g_dead && !g_ticking.test_and_set()) {
+            tick(GetTickCount64());
+            g_ticking.clear();
+        }
+        const std::uint64_t before = GetTickCount64();
+        g_extender_wait(16);
+        // A wait that returns at once (VISE's does when its host is gone) would hold the game's script
+        // thread in this loop for ever.
+        idle = GetTickCount64() == before ? idle + 1 : 0;
+    }
+    log("ViceHook's scriptWait does not wait: x3GPS stops ticking (no better side, minimap zoom or arrows)");
+}
+
+// True when the tick was handed to a loaded script extender.
+bool extender_tick()
+{
+    // It is loaded after x3GPS: VISE attached its ViceHook.dll more than two seconds after the title's
+    // code was there (seen 2026-12-19), and beside VISE x3GPS's own tick natives gave no tick. So ten
+    // seconds, and two minutes when VISE is in the game. Nothing needs a tick this early.
+    const int tries = GetModuleHandleW(L"vise_core.dll") ? 2400 : 200;
+    HMODULE vice = nullptr;
+    for (int i = 0; i < tries && !(vice = GetModuleHandleW(L"ViceHook.dll")); ++i)
+        Sleep(50);
+    if (!vice)
+        return false;
+    const FARPROC wait = GetProcAddress(vice, "scriptWait"), enrol = GetProcAddress(vice, "scriptRegister");
+    if (!wait || !enrol) {
+        log("ViceHook.dll is loaded but has no scriptRegister and scriptWait: x3GPS uses its own tick");
+        return false;
+    }
+    g_extender_wait = std::bit_cast<ScriptWait>(wait);
+    std::bit_cast<ScriptRegister>(enrol)(g_self, &extender_script);
+    return true;
 }
 
 // larp loads its mods before the title is mapped: wait for the title, then for its code.
@@ -889,6 +1008,17 @@ DWORD WINAPI start(void*)
         log("the route start is not the expected code (another build, or already hooked): x3GPS does nothing");
         return 0;
     }
+    g_frame = static_cast<void (*)()>(native_hook::detour(g_base + kFrameRva, kFrameStolen, kFrameHash, &frame_hook));
+    if (!g_frame)
+        log("the game's frame function is not the expected code: a setting changed on the pause map takes effect when the map is closed");
+    if (extender_tick()) {
+        log("x3GPS " X3GPS_VERSION ": improving waypoint routes, with ViceHook's tick");
+        for (int i = 0; i < 6000 && !g_extender_ticked; ++i) // five minutes
+            Sleep(50);
+        if (!g_extender_ticked)
+            log("ViceHook has not run x3GPS's script in five minutes: until it does there is no better side, minimap zoom or arrows");
+        return 0;
+    }
     int ticks = 0;
     for (std::size_t i = 0; i < std::size(kTickNatives); ++i) {
         const TickNative& n = kTickNatives[i];
@@ -899,6 +1029,17 @@ DWORD WINAPI start(void*)
             log("%s is not the expected code: no tick from it", n.name);
     }
     log(ticks ? "x3GPS " X3GPS_VERSION ": improving waypoint routes" : "x3GPS " X3GPS_VERSION ": route rules only, nothing to tick from (no better side, no minimap zoom)");
+    for (int i = 0; ticks && i < 6000 && !g_ticked; ++i) // five minutes
+        Sleep(50);
+    if (ticks && !g_ticked) {
+        char from[MAX_PATH] = "memory of no module";
+        HMODULE module = nullptr;
+        if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<const wchar_t*>(g_outside_caller.load()), &module) && module)
+            GetModuleFileNameA(module, from, MAX_PATH);
+        log("no tick in five minutes (no better side, minimap zoom or arrows until one comes): the tick natives were called %d times from outside the title%s%s",
+            g_outside_calls.load(), g_outside_calls ? ", last from " : "", g_outside_calls ? from : "");
+    }
     return 0;
 }
 

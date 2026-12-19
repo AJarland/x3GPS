@@ -27,7 +27,7 @@ Measured in the game: two pins 12 m apart on the same street gave routes of 1321
 - **Minimap zoom.** One zoom on foot and one while driving, from 30% (far) to 300% (close) of the
   game's own.
 
-Change a setting and the route to your current pin is planned again at once.
+Change a setting and the route to your current pin is planned again at once, on the pause map too.
 
 ## Examples
 
@@ -42,6 +42,27 @@ The minimap at the game's own zoom and at 30%, which shows more than three times
 pulls back further still as you pick up speed.
 
 <p align="center"><img src="docs/x3gps-minimap.png" alt="The minimap at 100%, at 30% while stopped, and at 30% while driving at speed" width="860"></p>
+
+## Route arrows
+
+While you drive, arrows lie on the road along the route to your waypoint, so you can follow it
+without watching the minimap. They are the game's own race chevrons: they follow the road's slope,
+begin a few metres ahead of the car, fade as you reach them, and go after ten seconds standing
+still.
+
+| Menu row | Choices | Starts at |
+| --- | --- | --- |
+| Route arrows on the road | On, Off | On |
+| Arrow colour | Route (the minimap line's colour), White, Yellow, Orange, Red, Pink, Purple, Blue, Green, Race pink (the game's own) | Blue |
+| Arrow spacing | 3 to 10 m from one arrow to the next | 5 m |
+| Arrow distance | 50 to 600 m ahead of you | 200 m |
+| Arrows pulse | On: a wave that runs away from you. Off: the arrows lie still | On |
+
+- The colours are the game's own, so they follow its colour-blind settings.
+- The game has about 67 arrows to give, so 5 m apart they reach 320 m however far the distance is
+  set. Space them wider to reach further.
+- They cost the game little: an arrow is made once and then lies where it is. `x3gps.log` says once
+  a minute what x3GPS costs each tick, and how much of that is the arrows.
 
 ## Install
 
@@ -83,8 +104,8 @@ A fresh install starts on Smart.
 **Avoid highways** is a row of its own: Off, Bicycles and scooters, or Always. When the pin or you
 are on a highway and there is no other way, the route uses the highway after all.
 
-**Route arrows** have five rows: on or off, colour, spacing, distance, and pulse. With the pulse
-off the arrows lie still.
+**Route arrows** have five rows: on or off, colour, spacing, distance, and pulse. See
+[Route arrows](#route-arrows) for what each does.
 
 ## Settings file
 
@@ -121,6 +142,9 @@ within half a second.
 - **Made for your own waypoint.** Routes that missions set have not been tried with it.
 - **The menu is a panel laid over the game's window.** A recording of the game alone does not show
   it.
+- **Works beside a script extender.** x3GPS needs none. When ViceHook is loaded (VISE brings a
+  `ViceHook.dll` of its own) x3GPS takes its tick from it and leaves the game's natives alone, so
+  it stays out of the way of mods that hook them. `x3gps.log` says where the ticks come from.
 - **Something wrong?** `x3gps.log`, beside the DLL, says what x3GPS did for each waypoint, for
   example `route 1304 m instead of 2638 m, aimed 14 m from the pin`.
 
