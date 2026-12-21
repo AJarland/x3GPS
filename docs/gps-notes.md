@@ -38,8 +38,17 @@ refused, not patched).
   0.2.0 (PR #2), and on 2026-12-19 with VISE 0.9.0's `ViceHook.dll` under Vodka (routes, better side,
   zoom and arrows all ran); not yet seen across ViceHook's reload key.
   Beside VISE the own tick natives were detoured and gave no tick at all (the same was reported
-  beside ViceHook); why is not known. When no own tick comes in five minutes the log says how
-  often the tick natives were called from outside the title, and from which module. If the script never runs, the log says so after five minutes and there is no tick:
+  beside ViceHook). Issue #7 (Vodka 0.8.0, Leonida Exchange's VISE adapter and PandaMart v7)
+  had the same symptom; the likely cause is another mod detouring a tick native after x3GPS, so
+  the title calls that mod's hook and the return address x3GPS sees is in that mod. Since 0.3.2 a
+  call from outside the title still ticks when a title frame is within three non-x3GPS frames up
+  the stack (`through_a_hook`), and the log names the mod once. That walk does not get past
+  PandaMart v7, seen 2026-12-21: it replaces the script VM's one native call site (title RVA
+  `0x3DE750B`, `vzeroupper; call r15`) with a call to a stub in memory of no module and with no
+  unwind data, which calls the handler from `phonemod-v7.dll`. So while that site is not the title's
+  own bytes, a call from any module but x3GPS ticks (`dispatch_hooked`).
+  When no own tick comes in a minute the log says how often the tick natives were called from
+  outside the title, and from which module. If the script never runs, the log says so after five minutes and there is no tick:
   the own detours are not installed late, since that would bring the clash back.
 - **While the game is paused.** No script runs on the pause map, so neither tick comes (seen
   2026-12-19 with ViceHook's: a setting changed on the map did not replan until the map was
@@ -48,6 +57,8 @@ refused, not patched).
   has it as `pause_safe_tick` (x3Vice redirects the call to it, x3GPS detours its first six
   bytes, so the two do not meet). When no tick has come for half a second it plans the pin's
   route again after a change of settings, with `MAP::IS_WAYPOINT_ACTIVE` and the route start only.
+  That also covers a game where no script tick ever comes: it then takes the settings it starts
+  from itself (before 0.3.2 it waited for a tick to set them, so it never ran).
   The better side waits for the next script tick, which plans once more in full. Seen in the
   game on 2026-12-19, beside VISE: six changes on the map each planned again, no fault.
 - **The tick.** With no script extender loaded to give one, the tick rides on three natives the game's

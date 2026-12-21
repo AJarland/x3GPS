@@ -4,7 +4,7 @@ What is new, changed and fixed in each release of x3GPS. The release workflow pu
 version's section here as that release's notes, so add the section before pushing the release
 branch.
 
-## Unreleased
+## 0.3.2
 
 ### Added
 
@@ -12,6 +12,24 @@ branch.
   console lists x3GPS's settings, `gps <setting> <value>` sets one and `gps preset smart` picks a
   preset and `gps menu` opens or closes x3GPS's menu; the console's Mods menu has an "Open the menu" button for x3GPS. Without x3Console
   nothing changes.
+
+### Fixed
+
+- **No tick beside PandaMart v7.** PandaMart hooks the place where the game's scripts call every
+  native, so the calls x3GPS ticks from reached it from PandaMart's code, and x3GPS took them for
+  PandaMart's own calls and ignored them: no better side, minimap zoom or arrows, and a change of
+  settings did nothing. It now ticks through such a hook (that one, or another mod's hook on the
+  tick natives themselves), and `x3gps.log` names the mod once. Thanks to @VVYRSCH (#7).
+- **Settings changes with no tick.** When no tick came at all, changing a setting did not plan the
+  route again. The pause-map fallback now does that whenever there is no tick, paused or not.
+
+### Changed
+
+- `x3gps.log` gets its first line as soon as x3GPS loads, and says when it is waiting for
+  ViceHook.dll. Before, nothing was written until that wait was over, up to two minutes with VISE
+  loaded, so x3GPS did not show in x3Console until then.
+- `x3gps.log` says after one minute, not five, when no tick has come and where the game's natives
+  were called from instead.
 
 ## 0.3.1
 
