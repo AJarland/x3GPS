@@ -6,6 +6,13 @@ branch.
 
 ## 0.3.2
 
+### Added
+
+- **x3Console.** With [x3Console](https://github.com/Alexr03/x3Console) installed, `gps` in the
+  console lists x3GPS's settings, `gps <setting> <value>` sets one and `gps preset smart` picks a
+  preset and `gps menu` opens or closes x3GPS's menu; the console's Mods menu has an "Open the menu" button for x3GPS. Without x3Console
+  nothing changes.
+
 ### Fixed
 
 - **No tick beside PandaMart v7.** PandaMart hooks the place where the game's scripts call every
