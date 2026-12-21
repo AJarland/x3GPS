@@ -5,7 +5,11 @@
 // into the game's own frames, so a capture of the game alone does not show it. Draw it in the swap
 // chain's Present if it has to be in recordings.
 #include "x3gps.hpp"
+#include "x3console.h" // x3Console's commands and buttons; does nothing when it is not installed
 
+#include <cstdarg>
+#include <cstdio>
+#include <cstdlib>
 #include <cwchar>
 #include <iterator>
 
@@ -281,6 +285,10 @@ LRESULT CALLBACK panel_proc(HWND window, UINT message, WPARAM w, LPARAM l)
         EndPaint(window, &ps);
         return 0;
     }
+    if (message == WM_APP) { // x3Console's button, from its thread
+        show(!g_open);
+        return 0;
+    }
     if (message == WM_TIMER) { // follow the game's window, and go when it is no longer in front
         if (!game_in_front())
             show(false);
@@ -319,6 +327,76 @@ LRESULT CALLBACK keys(int code, WPARAM w, LPARAM l)
     return 1;
 }
 
+// The settings x3Console's "gps" command reads and writes: the menu's rows by their names in x3gps.ini.
+struct Setting {
+    const wchar_t* name;
+    int otherwise, least, most;
+};
+constexpr Setting kSettings[] = {
+    {L"ignore_one_way", 1, 0, 1},  {L"best_side", 1, 0, 1},      {L"shortest_distance", 0, 0, 1},
+    {L"avoid_highways", 1, 0, 2},  {L"minimap_zoom", 100, kZoomLeast, kZoomMost}, {L"minimap_zoom_driving", 100, kZoomLeast, kZoomMost},
+    {L"arrows", 1, 0, 1},          {L"arrows_colour", 7, 0, kArrowColourCount - 1}, {L"arrows_spacing", 5, 3, 10},
+    {L"arrows_distance", 200, 50, 600}, {L"arrows_pulse", 1, 0, 1},
+};
+
+void say(const char* format, ...)
+{
+    char text[160];
+    va_list args;
+    va_start(args, format);
+    std::vsnprintf(text, sizeof text, format, args);
+    va_end(args);
+    x3console_print("x3gps", text);
+}
+
+// "gps menu" opens or closes the menu, "gps" lists the settings, "gps <setting>" shows one, "gps <setting> <value>" sets it, "gps preset <name>" the three switches.
+// Runs on x3Console's thread: it only writes x3gps.ini, which the game's side reads as the menu's changes.
+void gps_command(const char* args, void*)
+{
+    char word[32] = "", what[32] = "";
+    const int got = std::sscanf(args, "%31s %31s", word, what);
+    wchar_t name[32], value[32];
+    std::swprintf(name, std::size(name), L"%hs", word);
+    std::swprintf(value, std::size(value), L"%hs", what);
+    if (!_wcsicmp(name, L"menu")) { // the menu belongs to its own thread
+        PostMessageW(g_panel, WM_APP, 0, 0);
+        return;
+    }
+    if (got < 1 || !_wcsicmp(name, L"preset")) {
+        bool found = false;
+        for (int p = 0; got == 2 && p < kPresetCount; ++p)
+            if (!_wcsicmp(value, kPresets[p].name)) {
+                found = true;
+                for (int i = 0; i < 3; ++i)
+                    set(kToggles[i], kPresets[p].values[i]);
+            }
+        if (got == 2 && !found)
+            say("\x1b[31mno preset named %s\x1b[0m", what);
+        const int now = preset();
+        say("preset = %ls  \x1b[2m(default, smart, shortest, legal)\x1b[0m", now < 0 ? L"custom" : kPresets[now].name);
+    }
+    bool known = got < 1 || !_wcsicmp(name, L"preset");
+    for (const Setting& s : kSettings) {
+        if (got >= 1 && _wcsicmp(name, s.name))
+            continue;
+        known = true;
+        if (got == 2) {
+            char* end = nullptr;
+            const long to = std::strtol(what, &end, 10);
+            if (end == what || *end) // "gps arrows on" would otherwise read as 0 and turn them off
+                say("\x1b[31m%s is not a number\x1b[0m", what);
+            else
+                set(s.name, to < s.least ? s.least : to > s.most ? s.most : static_cast<int>(to));
+        }
+        say("%ls = %d  \x1b[2m(%d to %d)\x1b[0m", s.name, get(s.name, s.otherwise), s.least, s.most);
+    }
+    if (!known)
+        say("\x1b[31mno setting named %s\x1b[0m: type gps for the list", word);
+    InvalidateRect(g_panel, nullptr, FALSE);
+}
+
+void menu_button(const char*, void*) { PostMessageW(g_panel, WM_APP, 0, 0); }
+
 DWORD WINAPI menu_thread(void* self)
 {
     WNDCLASSW type{};
@@ -332,6 +410,8 @@ DWORD WINAPI menu_thread(void* self)
     if (!g_panel)
         return 0;
     SetLayeredWindowAttributes(g_panel, 0, 238, LWA_ALPHA);
+    x3console_register("gps", "[setting] [value]", "x3GPS: lists its settings, shows or sets one (gps preset smart), or opens its menu (gps menu)", &gps_command, nullptr);
+    x3console_add_button("x3gps", "Open the menu", &menu_button, nullptr);
     g_open_key = static_cast<UINT>(get(L"open_key", VK_HOME));
     const HHOOK hook = SetWindowsHookExW(WH_KEYBOARD_LL, &keys, static_cast<HINSTANCE>(self), 0);
     MSG message;

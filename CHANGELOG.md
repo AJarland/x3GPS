@@ -4,6 +4,15 @@ What is new, changed and fixed in each release of x3GPS. The release workflow pu
 version's section here as that release's notes, so add the section before pushing the release
 branch.
 
+## Unreleased
+
+### Added
+
+- **x3Console.** With [x3Console](https://github.com/Alexr03/x3Console) installed, `gps` in the
+  console lists x3GPS's settings, `gps <setting> <value>` sets one and `gps preset smart` picks a
+  preset and `gps menu` opens or closes x3GPS's menu; the console's Mods menu has an "Open the menu" button for x3GPS. Without x3Console
+  nothing changes.
+
 ## 0.3.1
 
 ### Changed
