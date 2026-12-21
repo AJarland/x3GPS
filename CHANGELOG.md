@@ -8,11 +8,11 @@ branch.
 
 ### Fixed
 
-- **No tick beside Leonida Exchange or PandaMart.** Both hook some of the same game natives x3GPS
-  ticks from, and x3GPS took the calls that reached it through their hooks for another mod's own
-  calls and ignored them, so it never ticked: no better side, minimap zoom or arrows, and a change
-  of settings did nothing. It now ticks through another mod's hook when the game's script is just
-  behind it, and `x3gps.log` names the mod once. Thanks to @VVYRSCH (#7).
+- **No tick beside PandaMart v7.** PandaMart hooks the place where the game's scripts call every
+  native, so the calls x3GPS ticks from reached it from PandaMart's code, and x3GPS took them for
+  PandaMart's own calls and ignored them: no better side, minimap zoom or arrows, and a change of
+  settings did nothing. It now ticks through such a hook (that one, or another mod's hook on the
+  tick natives themselves), and `x3gps.log` names the mod once. Thanks to @VVYRSCH (#7).
 - **Settings changes with no tick.** When no tick came at all, changing a setting did not plan the
   route again. The pause-map fallback now does that whenever there is no tick, paused or not.
 

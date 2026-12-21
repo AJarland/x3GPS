@@ -42,7 +42,11 @@ refused, not patched).
   had the same symptom; the likely cause is another mod detouring a tick native after x3GPS, so
   the title calls that mod's hook and the return address x3GPS sees is in that mod. Since 0.3.2 a
   call from outside the title still ticks when a title frame is within three non-x3GPS frames up
-  the stack (`through_a_hook`), and the log names the mod once. Not yet confirmed in the game.
+  the stack (`through_a_hook`), and the log names the mod once. That walk does not get past
+  PandaMart v7, seen 2026-12-21: it replaces the script VM's one native call site (title RVA
+  `0x3DE750B`, `vzeroupper; call r15`) with a call to a stub in memory of no module and with no
+  unwind data, which calls the handler from `phonemod-v7.dll`. So while that site is not the title's
+  own bytes, a call from any module but x3GPS ticks (`dispatch_hooked`).
   When no own tick comes in a minute the log says how often the tick natives were called from
   outside the title, and from which module. If the script never runs, the log says so after five minutes and there is no tick:
   the own detours are not installed late, since that would bring the clash back.

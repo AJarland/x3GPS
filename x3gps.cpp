@@ -912,6 +912,15 @@ bool through_a_hook()
     return false;
 }
 
+// The one place the title's script VM calls every native handler: vzeroupper; call r15. PandaMart v7
+// (phonemod-v7.dll) puts a call to a stub of its own there, and the stub calls the handler from
+// PandaMart's code: a stub in memory of no module, with no unwind data, so through_a_hook cannot
+// walk past it (issue #7). While that site is not the title's own code, a script's native call
+// reaches x3GPS's detour from whichever mod hooked it, so the caller's module says nothing.
+constexpr std::uint32_t kDispatchRva = 0x03DE750B;
+constexpr std::uint8_t kDispatch[] = {0xC5, 0xF8, 0x77, 0x41, 0xFF, 0xD7};
+bool dispatch_hooked() { return std::memcmp(reinterpret_cast<const void*>(g_base + kDispatchRva), kDispatch, sizeof kDispatch) != 0; }
+
 void tick_from(void* caller, int which)
 {
     static thread_local bool inside = false; // the tick calls natives itself
@@ -920,8 +929,8 @@ void tick_from(void* caller, int which)
     const std::uint64_t at = GetTickCount64();
     if (at - g_ticked < 16) // the cheap test first: these natives are called thousands of times a second
         return;
-    if (!in_title(caller)) {
-        if (!through_a_hook()) {
+    if (!in_title(caller) && !in_self(caller)) {
+        if (!dispatch_hooked() && !through_a_hook()) {
             ++g_outside_calls;
             g_outside_caller = caller;
             return;
@@ -932,7 +941,8 @@ void tick_from(void* caller, int which)
             if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                    static_cast<const wchar_t*>(caller), &module) && module)
                 GetModuleFileNameA(module, from, MAX_PATH);
-            log("%s is hooked by another mod too (%s): ticking through its hook", kTickNatives[which].name, from);
+            log("%s reaches x3GPS through another mod (%s%s): ticking through its hook", kTickNatives[which].name, from,
+                dispatch_hooked() ? ", which hooks the script VM's native calls" : "");
         }
     }
     if (g_ticking.test_and_set())
