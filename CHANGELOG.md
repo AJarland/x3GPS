@@ -4,6 +4,23 @@ What is new, changed and fixed in each release of x3GPS. The release workflow pu
 version's section here as that release's notes, so add the section before pushing the release
 branch.
 
+## 0.3.2
+
+### Fixed
+
+- **No tick beside Leonida Exchange or PandaMart.** Both hook some of the same game natives x3GPS
+  ticks from, and x3GPS took the calls that reached it through their hooks for another mod's own
+  calls and ignored them, so it never ticked: no better side, minimap zoom or arrows, and a change
+  of settings did nothing. It now ticks through another mod's hook when the game's script is just
+  behind it, and `x3gps.log` names the mod once. Thanks to @VVYRSCH (#7).
+- **Settings changes with no tick.** When no tick came at all, changing a setting did not plan the
+  route again. The pause-map fallback now does that whenever there is no tick, paused or not.
+
+### Changed
+
+- `x3gps.log` says after one minute, not five, when no tick has come and where the game's natives
+  were called from instead.
+
 ## 0.3.1
 
 ### Changed

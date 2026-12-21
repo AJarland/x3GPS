@@ -651,14 +651,20 @@ void on_tick()
 // no script, run from the game's frame function (see "the tick while the game is paused"): twice a
 // second, when the settings are not the ones the route was last planned for, plan the pin's route
 // again. Only the route to the pin itself: the better side makes a blip, which waits for a script.
+// It also runs when the game is not paused but no script tick comes at all (issue #7), so it learns
+// the settings itself when no tick has yet.
 void paused_tick()
 {
     static std::uint64_t read = 0;
     const std::uint64_t at = GetTickCount64();
-    if (at - read < 500 || g_settings == ~0u)
+    if (at - read < 500)
         return;
     read = at;
     const std::uint32_t now = settings();
+    if (g_settings == ~0u) { // no script tick yet, maybe never (issue #7): these are the settings the game planned with
+        g_settings = now;
+        return;
+    }
     if (now == (g_paused_plan != ~0u ? g_paused_plan : g_settings))
         return;
     AcquireSRWLockExclusive(&g_seen_lock);
@@ -669,7 +675,7 @@ void paused_tick()
         return;
     g_paused_plan = now;
     ask(pin, kWaypointSlot, pin.waypoint);
-    log("settings changed while the game is paused: planning again");
+    log("settings changed with no script tick (the game paused, or no tick yet): planning again");
 }
 
 // Twice a second: whether the player's vehicle is a bicycle or a scooter. No route is planned on
@@ -829,6 +835,7 @@ std::atomic<std::uint64_t> g_ticked{0};
 std::atomic<std::uint64_t> g_script_ticked{0}; // when a tick last ran, from either source: none for a while means paused
 std::atomic<int> g_outside_calls{0};           // calls of the tick natives that did not come from the title,
 std::atomic<void*> g_outside_caller{nullptr};  // and where the last one came from: for the log when no tick comes
+std::atomic<bool> g_chained{false};            // a tick has come through another mod's hook on a tick native
 
 // What the tick costs the game's thread, in the log once a minute: the whole of it and the arrows' part.
 std::int64_t clock_now()
@@ -873,18 +880,62 @@ void tick(std::uint64_t at)
     tick_cost(static_cast<double>(after - began), static_cast<double>(after - before_arrows), at);
 }
 
+bool in_title(const void* at) { return reinterpret_cast<std::uintptr_t>(at) - g_base < native_hook::kImageSize; }
+
+extern "C" IMAGE_DOS_HEADER __ImageBase;
+bool in_self(const void* at)
+{
+    const auto base = reinterpret_cast<std::uintptr_t>(&__ImageBase);
+    const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + __ImageBase.e_lfanew);
+    return reinterpret_cast<std::uintptr_t>(at) - base < nt->OptionalHeader.SizeOfImage;
+}
+
+// Whether a call of a tick native that did not come straight from the title came from it through
+// another mod's hook on the same native. Such a mod (Leonida Exchange's VISE adapter and PandaMart v7
+// were seen to, issue #7) detours the handler after x3GPS: the title calls its hook, which calls
+// x3GPS's, so the return address is in that mod and the title's script VM is a frame or two further
+// up. A mod's own call, from its own thread or script, has no title frame that close.
+bool through_a_hook()
+{
+    constexpr int kFrames = 8, kOthers = 3; // x3GPS's own frames, then at most three of other modules
+    void* frames[kFrames];
+    const USHORT got = RtlCaptureStackBackTrace(0, kFrames, frames, nullptr);
+    int others = 0;
+    for (USHORT i = 0; i < got; ++i) {
+        if (in_self(frames[i]))
+            continue;
+        if (in_title(frames[i]))
+            return true;
+        if (++others == kOthers)
+            return false;
+    }
+    return false;
+}
+
 void tick_from(void* caller, int which)
 {
     static thread_local bool inside = false; // the tick calls natives itself
     if (inside || g_dead)
         return;
-    if (reinterpret_cast<std::uintptr_t>(caller) - g_base >= native_hook::kImageSize) {
-        ++g_outside_calls;
-        g_outside_caller = caller;
-        return;
-    }
     const std::uint64_t at = GetTickCount64();
-    if (at - g_ticked < 16 || g_ticking.test_and_set())
+    if (at - g_ticked < 16) // the cheap test first: these natives are called thousands of times a second
+        return;
+    if (!in_title(caller)) {
+        if (!through_a_hook()) {
+            ++g_outside_calls;
+            g_outside_caller = caller;
+            return;
+        }
+        if (!g_chained.exchange(true)) {
+            char from[MAX_PATH] = "memory of no module";
+            HMODULE module = nullptr;
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   static_cast<const wchar_t*>(caller), &module) && module)
+                GetModuleFileNameA(module, from, MAX_PATH);
+            log("%s is hooked by another mod too (%s): ticking through its hook", kTickNatives[which].name, from);
+        }
+    }
+    if (g_ticking.test_and_set())
         return;
     g_ticked = at;
     inside = true;
@@ -1029,7 +1080,7 @@ DWORD WINAPI start(void*)
             log("%s is not the expected code: no tick from it", n.name);
     }
     log(ticks ? "x3GPS " X3GPS_VERSION ": improving waypoint routes" : "x3GPS " X3GPS_VERSION ": route rules only, nothing to tick from (no better side, no minimap zoom)");
-    for (int i = 0; ticks && i < 6000 && !g_ticked; ++i) // five minutes
+    for (int i = 0; ticks && i < 1200 && !g_ticked; ++i) // a minute: players quit long before five
         Sleep(50);
     if (ticks && !g_ticked) {
         char from[MAX_PATH] = "memory of no module";
@@ -1037,7 +1088,7 @@ DWORD WINAPI start(void*)
         if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                                static_cast<const wchar_t*>(g_outside_caller.load()), &module) && module)
             GetModuleFileNameA(module, from, MAX_PATH);
-        log("no tick in five minutes (no better side, minimap zoom or arrows until one comes): the tick natives were called %d times from outside the title%s%s",
+        log("no tick in a minute (no better side, minimap zoom or arrows until one comes): the tick natives were called %d times from outside the title%s%s",
             g_outside_calls.load(), g_outside_calls ? ", last from " : "", g_outside_calls ? from : "");
     }
     return 0;
