@@ -18,6 +18,9 @@ branch.
 
 ### Changed
 
+- `x3gps.log` gets its first line as soon as x3GPS loads, and says when it is waiting for
+  ViceHook.dll. Before, nothing was written until that wait was over, up to two minutes with VISE
+  loaded, so x3GPS did not show in x3Console until then.
 - `x3gps.log` says after one minute, not five, when no tick has come and where the game's natives
   were called from instead.
 

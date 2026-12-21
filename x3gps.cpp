@@ -1022,8 +1022,11 @@ bool extender_tick()
     // code was there (seen 2026-12-19), and beside VISE x3GPS's own tick natives gave no tick. So ten
     // seconds, and two minutes when VISE is in the game. Nothing needs a tick this early.
     const int tries = GetModuleHandleW(L"vise_core.dll") ? 2400 : 200;
-    HMODULE vice = nullptr;
-    for (int i = 0; i < tries && !(vice = GetModuleHandleW(L"ViceHook.dll")); ++i)
+    HMODULE vice = GetModuleHandleW(L"ViceHook.dll");
+    if (!vice)
+        log("waiting up to %d s for ViceHook.dll%s before using x3GPS's own tick", tries / 20,
+            tries > 200 ? " (VISE is loaded and may bring one)" : "");
+    for (int i = 0; i < tries && !vice && !(vice = GetModuleHandleW(L"ViceHook.dll")); ++i)
         Sleep(50);
     if (!vice)
         return false;
@@ -1042,6 +1045,7 @@ DWORD WINAPI start(void*)
 {
     g_ini = beside(L"x3gps.ini");
     g_log = _wfopen(beside(L"x3gps.log").c_str(), L"w");
+    log("x3GPS " X3GPS_VERSION " loaded: waiting for the game");
     x3gps_menu(g_self);
     for (int i = 0; i < 12000 && !(g_base = native_hook::title_base()); ++i) // ten minutes
         Sleep(50);
