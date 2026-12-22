@@ -110,7 +110,7 @@ are on a highway and there is no other way, the route uses the highway after all
 ## Settings file
 
 The menu saves to `x3gps.ini`, beside the DLL (it makes the file when you first change a setting;
-[the one in the repository](x3gps.ini) has every setting with a note). You can edit it by hand too; a change takes effect
+[the one in the repository](config/x3gps.ini) has every setting with a note). You can edit it by hand too; a change takes effect
 within half a second.
 
 | Setting | Default | Meaning |

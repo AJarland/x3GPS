@@ -1,7 +1,7 @@
 # make-images.py FONT_DIR: draws the README's two pictures into docs/.
 #   docs/x3gps-title.png  the title, in Chakra Petch and Barlow (x3Vice's fonts, SIL OFL; FONT_DIR
 #                         is x3Vice's assets/fonts, the fonts themselves are not copied here)
-#   docs/x3gps-menu.png   the menu, laid out as menu.cpp's paint() draws it, in Segoe UI
+#   docs/x3gps-menu.png   the menu, laid out as src/menu.cpp's paint() draws it, in Segoe UI
 # Needs Pillow. Run again after changing the menu's rows or colours.
 import os, sys
 from PIL import Image, ImageDraw, ImageFont

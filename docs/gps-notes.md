@@ -27,7 +27,7 @@ refused, not patched).
   and starts a route to it in slot 2, which the game leaves unused, with drawing off. Then it starts
   the waypoint's route again, aimed at that blip where the best trial was. When the game asks for
   the same pin's route again it gets the same answer; a new pin, or none, removes the blip.
-- **Natives.** Called at their handlers' addresses (`n_...` in `x3gps.cpp`), each under a guard: a
+- **Natives.** Called at their handlers' addresses (`n_...` in `src/x3gps.cpp`), each under a guard: a
   fault is logged, gives back the natives' lock and turns x3GPS off until the game restarts.
 - **A script extender's tick.** When `ViceHook.dll` is loaded and exports `scriptRegister` and
   `scriptWait` (ViceHook's own; VISE's compat layer ships one too), x3GPS registers a script there
@@ -130,7 +130,7 @@ Two settings in `x3gps.ini` are for tests driven from outside the game: `test_pi
 waypoint there (once per change of the line), and `test_kinds = 1` logs the kinds of road node
 along each route with their mean speed limit.
 
-`spike.luau` is the VISE script the measurements were made with (it needs VISE; x3GPS itself does
+`research/spike.luau` is the VISE script the measurements were made with (it needs VISE; x3GPS itself does
 not): one action per run, named at its top. Its `bits` and `routes` actions worked with a research
 build that flipped one bit of the request per route on command; that build is not kept, the script
 says how it worked.
