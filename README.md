@@ -57,6 +57,8 @@ still.
 | Arrow spacing | 3 to 10 m from one arrow to the next | 5 m |
 | Arrow distance | 50 to 600 m ahead of you | 200 m |
 | Arrows pulse | On: a wave that runs away from you. Off: the arrows lie still | On |
+| Arrows on mission routes | On, Off: arrows along a mission's route when you have no waypoint | On |
+| Mission arrow colour | The same colours | Race pink |
 
 - The colours are the game's own, so they follow its colour-blind settings.
 - The game has about 67 arrows to give, so 5 m apart they reach 320 m however far the distance is
@@ -104,7 +106,8 @@ A fresh install starts on Smart.
 **Avoid highways** is a row of its own: Off, Bicycles and scooters, or Always. When the pin or you
 are on a highway and there is no other way, the route uses the highway after all.
 
-**Route arrows** have five rows: on or off, colour, spacing, distance, and pulse. See
+**Route arrows** have seven rows: on or off, colour, spacing, distance, pulse, and mission routes
+and their colour. See
 [Route arrows](#route-arrows) for what each does.
 
 ## Settings file
@@ -127,6 +130,8 @@ within half a second.
 | `arrows_spacing` | 5 | Metres from one arrow to the next, 3 to 10. |
 | `arrows_distance` | 200 | How far ahead the arrows reach, 50 to 600 m. The game has about 67 arrows to give, so 5 m apart they reach 320 m. |
 | `arrows_pulse` | 1 | 1 pulses the arrows in a wave that runs away from you; 0 leaves them still. |
+| `arrows_mission` | 1 | 1 lays them along a mission's route too, when you have no waypoint. |
+| `arrows_mission_colour` | 9 | Their colour there, by the same numbers. |
 
 ## Good to know
 
@@ -138,7 +143,8 @@ within half a second.
 - **Bicycles and scooters are told apart by a guess.** A bicycle is what the game calls one; a
   scooter is a motorbike with a top speed under 30 m/s. Neither has been tried in the game yet:
   `x3gps.log` says what each vehicle was taken for.
-- **The arrows show only in a vehicle, for your own waypoint's route.** They fade out when you
+- **The arrows show only while you drive.** They follow your own waypoint's route, or a mission's when
+  you have no waypoint; not every mission plans a route, and races keep their own arrows. They fade out when you
   have stood still for ten seconds. Where the road ahead has not loaded yet they lie a little
   above the route until it has.
 - **Made for your own waypoint.** Routes that missions set have not been tried with it.

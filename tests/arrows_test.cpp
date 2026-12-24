@@ -87,6 +87,18 @@ int main()
     along_line({40.0f, 0.0f, 50.0f}, 0.0f, end, off);
     expect(off > 1e6f, "nothing at that height: far off");
 
+    // The waypoint's route first, a mission's once the waypoint's has been gone for two seconds.
+    expect(followed(false, true, 1000) == kMissionSlot, "no waypoint: the mission's route");
+    g_follow = kMissionSlot;
+    expect(followed(false, false, 1100) == kMissionSlot, "a mission's route planned anew is still followed");
+    expect(followed(true, true, 1200) == kWaypointSlot, "a waypoint takes over at once");
+    g_follow = kWaypointSlot;
+    expect(followed(false, true, 1300) == kWaypointSlot, "a waypoint's route planned anew is still followed");
+    expect(followed(false, true, 3300) == kMissionSlot, "the waypoint gone: back to the mission's route");
+    g_set.mission = false;
+    g_follow = kMissionSlot;
+    expect(followed(false, true, 9000) == kWaypointSlot, "switched off: the waypoint's route only");
+
     std::printf(g_failed ? "%d check(s) failed\n" : "arrows: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

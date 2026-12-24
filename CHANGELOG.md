@@ -6,6 +6,13 @@ branch.
 
 ## Unreleased
 
+### New
+
+- **Arrows on mission routes.** When a mission shows a route on the minimap and you have no waypoint
+  of your own, the arrows lie along the mission's route, in a colour of their own (Race pink to start
+  with). The route itself stays the game's. Two new menu rows: on or off, and the colour. Which slot
+  a mission's route is in was learnt from Route Arrows by SpysyWeeb.
+
 ### Fixed
 
 - **Taxi and RydeMe rides.** x3GPS changed the waypoint's route whoever was driving, so during a

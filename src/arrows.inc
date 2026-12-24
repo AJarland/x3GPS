@@ -1,4 +1,5 @@
-// x3GPS's route arrows: the game's own race chevrons, laid on the road along the waypoint's route.
+// x3GPS's route arrows: the game's own race chevrons, laid on the road along the waypoint's route,
+// or along a mission's when there is no waypoint.
 // Not a header: x3gps.cpp includes this inside its namespace, after its natives.
 //
 // How the game's icons work is from Route Arrows by SpysyWeeb (MIT,
@@ -12,11 +13,15 @@
 // only its part within reach, and each arrow is looked for only where it was last. At most
 // kLayPerTick arrows are made in one tick.
 
-// The GPS manager's route slots: slot 0, the waypoint's, lies first. Its point count and its
-// points, four floats each.
+// The GPS manager's route slots, one after another: slot 0 is the waypoint's, slot 1 a mission's (its
+// use and the size and kind of a slot are from Route Arrows too). A slot's point count, its points,
+// four floats each, and how its route is planned: through a list of points is a race's course.
 constexpr std::uint32_t kGpsPtrRva = 0x7BC7E88, kGpsManagerRva = 0x7457D40;
 constexpr std::size_t kGpsSlots = 0x30, kGpsCount = 0x10, kGpsPoints = 0xA0;
+constexpr std::size_t kGpsSlotSize = 0x2FB90, kGpsKind = 0x2F990;
+constexpr std::uint8_t kGpsThroughPoints = 3;
 constexpr std::int32_t kGpsMost = 2559;
+constexpr int kMissionSlot = 1;
 
 // The game's icons: 128 slots, of which the game's own races and markers are left kIconSpare.
 constexpr std::uint32_t kIconSlotsRva = 0x914B7E0, kIconFreeRva = 0x914B3D0, kIconsInUseRva = 0x914B5D8;
@@ -95,10 +100,14 @@ constexpr float kProbeAbove = 2.0f, kGroundWithin = 3.0f; // a ground hit furthe
 constexpr float kNoGroundLift = 0.2f;
 constexpr int kFull = 8;             // strength steps
 constexpr std::uint64_t kStoppedMs = 10000;
+// The game empties a slot for a moment when it plans that route anew: the arrows wait this long before
+// they leave the waypoint's route for a mission's, and before a mission's route counts as gone.
+constexpr std::uint64_t kOwnHeldMs = 2000, kMissionHeldMs = 750;
+constexpr float kMissionNear = 50.0f; // a mission's route further than this from the car is not one to follow yet
 
 struct ArrowSet {
-    bool on = true, pulse = true;
-    int colour = 7, spacing = 5, reach = 200;
+    bool on = true, pulse = true, mission = true;
+    int colour = 7, mission_colour = 9, spacing = 5, reach = 200;
 };
 struct Arrow {
     int slot = -1;  // the game's icon slot; -1: the record is free
@@ -131,22 +140,31 @@ int g_strength = 0, g_target = 0, g_serial = 0, g_reground = 0, g_arrows_out = 0
 std::uint64_t g_set_read = 0, g_looked = 0, g_state_read = 0, g_layout_at = 0, g_still_since = 0, g_pulse_step = 0,
               g_reground_at = 0;
 Point g_layout_car, g_still_at;
+int g_follow = kWaypointSlot; // the slot whose route the arrows lie along
+std::uint64_t g_own_held = 0, g_mission_held = 0; // when each was last seen to hold a route
 
 float flat(Point a, Point b) { return std::hypot(a.x - b.x, a.y - b.y); }
 
 // --- the route's line ---
 
-// The waypoint's route as far as `reach` metres: the game's memory, so the caller is under a guard.
+// Where route slot `slot` is, or null. The game's memory, as below.
+std::uint8_t* route_slot(int slot)
+{
+    auto* manager = *reinterpret_cast<std::uint8_t**>(g_base + kGpsPtrRva);
+    if (manager != reinterpret_cast<std::uint8_t*>(g_base + kGpsManagerRva))
+        return nullptr;
+    auto* first = *reinterpret_cast<std::uint8_t**>(manager + kGpsSlots);
+    return first ? first + slot * kGpsSlotSize : nullptr;
+}
+
+// The followed route as far as `reach` metres: the game's memory, so the caller is under a guard.
 bool read_line(float reach)
 {
     g_line_n = 0;
-    auto* manager = *reinterpret_cast<std::uint8_t**>(g_base + kGpsPtrRva);
-    if (manager != reinterpret_cast<std::uint8_t*>(g_base + kGpsManagerRva))
-        return false;
-    auto* slot = *reinterpret_cast<std::uint8_t**>(manager + kGpsSlots);
+    const std::uint8_t* slot = route_slot(g_follow);
     if (!slot)
         return false;
-    const std::int32_t count = *reinterpret_cast<std::int32_t*>(slot + kGpsCount);
+    const std::int32_t count = *reinterpret_cast<const std::int32_t*>(slot + kGpsCount);
     if (count < 2 || count > kGpsMost)
         return false;
     const float* points = reinterpret_cast<const float*>(slot + kGpsPoints);
@@ -386,6 +404,8 @@ bool arrow_settings(std::uint64_t now)
     ArrowSet now_set;
     now_set.on = option(L"arrows", true);
     now_set.pulse = option(L"arrows_pulse", true);
+    now_set.mission = option(L"arrows_mission", true);
+    now_set.mission_colour = number(L"arrows_mission_colour", 9, 0, kArrowColourCount - 1);
     now_set.colour = number(L"arrows_colour", 7, 0, kArrowColourCount - 1);
     now_set.spacing = number(L"arrows_spacing", 5, 3, 10);
     now_set.reach = number(L"arrows_distance", 200, 50, 600);
@@ -396,6 +416,21 @@ bool arrow_settings(std::uint64_t now)
     return changed;
 }
 
+// Which slot to follow, `own` and `mission` saying whether each holds a route now. The player's own
+// waypoint comes first and takes over at once.
+int followed(bool own, bool mission, std::uint64_t now)
+{
+    if (own)
+        g_own_held = now;
+    if (mission)
+        g_mission_held = now;
+    if (own || !g_set.mission)
+        return kWaypointSlot;
+    if (g_follow == kMissionSlot)
+        return kMissionSlot;
+    return mission && (!g_own_held || now - g_own_held >= kOwnHeldMs) ? kMissionSlot : kWaypointSlot;
+}
+
 // Which arrows are still on the route ahead, and where new ones are wanted.
 void layout(Point car)
 {
@@ -404,6 +439,10 @@ void layout(Point car)
         return; // no route to read just now: the arrows stay
     float off = 0.0f, base = -1.0f, nearest = 1e9f;
     const float here = along_line(car, 0.0f, 80.0f, off);
+    if (g_follow == kMissionSlot && off > kMissionNear) {
+        clear_arrows();
+        return;
+    }
     for (Arrow& a : g_arrows) {
         if (a.slot < 0)
             continue;
@@ -469,8 +508,26 @@ void look(std::uint64_t now)
         in.push_u64(0);
         in.push_u64(0);
         g_driving = in.run(n_in_vehicle) && (in.returns[0] & 0xFF) && g_wheel != Wheel::Other; // no arrows for a passenger
-        g_route = slot_flag(n_has, kWaypointSlot);
-        g_pending = slot_flag(n_pending, kWaypointSlot);
+        const bool own = slot_flag(n_has, kWaypointSlot), own_pending = slot_flag(n_pending, kWaypointSlot);
+        bool mission = g_set.mission && slot_flag(n_has, kMissionSlot);
+        if (mission) { // a race has chevrons of its own
+            const std::uint8_t* slot = route_slot(kMissionSlot);
+            mission = slot && slot[kGpsKind] != kGpsThroughPoints;
+        }
+        if (const int slot = followed(own || own_pending, mission, now); slot != g_follow) {
+            clear_arrows(); // they lie along the other route, in its colour
+            g_strength = 0;
+            g_layout_at = 0;
+            g_follow = slot;
+            log("arrows: along %s route", slot == kMissionSlot ? "the mission's" : "the waypoint's");
+        }
+        if (g_follow == kMissionSlot) {
+            g_route = mission || now - g_mission_held < kMissionHeldMs;
+            g_pending = slot_flag(n_pending, kMissionSlot);
+        } else {
+            g_route = own;
+            g_pending = own_pending;
+        }
     }
     if (!g_driving || !g_route) {
         g_target = 0;
@@ -526,12 +583,12 @@ void arrows_step()
     }
     if (changed)
         clear_arrows(); // laid afresh with the new spacing and reach
-    if (g_colour != g_set.colour)
-        colour(g_set.colour);
     if (now - g_looked >= 66) {
         g_looked = now;
         look(now);
     }
+    if (const int want = g_follow == kMissionSlot ? g_set.mission_colour : g_set.colour; g_colour != want)
+        colour(want); // after look, which chooses the route, and before any arrow is laid along it
     if (g_target)
         for (int laid = 0; laid < kLayPerTick && g_want_next < g_want_n && !g_arrows_dead; ++g_want_next, ++laid) {
             Arrow* a = std::find_if(std::begin(g_arrows), std::end(g_arrows), [](const Arrow& r) { return r.slot < 0; });

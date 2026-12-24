@@ -35,6 +35,8 @@ const wchar_t* const kLabels[] = {
     L"Arrow spacing",
     L"Arrow distance",
     L"Arrows pulse",
+    L"Arrows on mission routes",
+    L"Mission arrow colour",
 };
 constexpr int kRows = static_cast<int>(std::size(kLabels));
 
@@ -80,10 +82,11 @@ int highways()
     return value < 0 || value > 2 ? 1 : value;
 }
 
-int arrow_colour()
+int arrow_colour(bool mission)
 {
-    const int value = get(L"arrows_colour", 7);
-    return value < 0 || value >= kArrowColourCount ? 7 : value;
+    const int otherwise = mission ? 9 : 7;
+    const int value = get(mission ? L"arrows_mission_colour" : L"arrows_colour", otherwise);
+    return value < 0 || value >= kArrowColourCount ? otherwise : value;
 }
 
 // Which preset the switches are, or -1.
@@ -116,8 +119,11 @@ void change(int by)
         set(kZooms[g_row - 5], percent < kZoomLeast ? kZoomLeast : percent > kZoomMost ? kZoomMost : percent);
     } else if (g_row == 7) {
         set(L"arrows", !get(L"arrows", 1));
-    } else if (g_row == 8) {
-        set(L"arrows_colour", (arrow_colour() + by + kArrowColourCount) % kArrowColourCount);
+    } else if (g_row == 8 || g_row == 13) {
+        const bool mission = g_row == 13;
+        set(mission ? L"arrows_mission_colour" : L"arrows_colour", (arrow_colour(mission) + by + kArrowColourCount) % kArrowColourCount);
+    } else if (g_row == 12) {
+        set(L"arrows_mission", !get(L"arrows_mission", 1));
     } else if (g_row == 11) {
         set(L"arrows_pulse", !get(L"arrows_pulse", 1));
     } else {
@@ -140,8 +146,10 @@ void value_text(int row, wchar_t* out, std::size_t size)
         std::swprintf(out, size, L"‹ %d%% ›", get(kZooms[row - 5], 100));
     } else if (row == 7) {
         std::swprintf(out, size, L"%ls", get(L"arrows", 1) ? L"ON" : L"OFF");
-    } else if (row == 8) {
-        std::swprintf(out, size, L"‹ %ls ›", kArrowColours[arrow_colour()]);
+    } else if (row == 8 || row == 13) {
+        std::swprintf(out, size, L"‹ %ls ›", kArrowColours[arrow_colour(row == 13)]);
+    } else if (row == 12) {
+        std::swprintf(out, size, L"%ls", get(L"arrows_mission", 1) ? L"ON" : L"OFF");
     } else if (row == 11) {
         std::swprintf(out, size, L"%ls", get(L"arrows_pulse", 1) ? L"ON" : L"OFF");
     } else {
@@ -252,7 +260,7 @@ void paint(HDC screen)
         r.right -= px(14);
         wchar_t value[48];
         value_text(row, value, std::size(value));
-        const bool off = row == 11 ? !get(L"arrows_pulse", 1) : row == 7 ? !get(L"arrows", 1) : row == 4 ? !highways() : row >= 1 && row <= 3 && !get(kToggles[row - 1], kToggleDefaults[row - 1]);
+        const bool off = row == 12 ? !get(L"arrows_mission", 1) : row == 11 ? !get(L"arrows_pulse", 1) : row == 7 ? !get(L"arrows", 1) : row == 4 ? !highways() : row >= 1 && row <= 3 && !get(kToggles[row - 1], kToggleDefaults[row - 1]);
         SetTextColor(dc, chosen ? RGB(0, 0, 0) : kText);
         DrawTextW(dc, kLabels[row], -1, &r, DT_SINGLELINE | DT_VCENTER | DT_LEFT);
         SetTextColor(dc, chosen ? RGB(0, 0, 0) : off ? kDim : kAccent);
@@ -337,6 +345,7 @@ constexpr Setting kSettings[] = {
     {L"avoid_highways", 1, 0, 2},  {L"minimap_zoom", 100, kZoomLeast, kZoomMost}, {L"minimap_zoom_driving", 100, kZoomLeast, kZoomMost},
     {L"arrows", 1, 0, 1},          {L"arrows_colour", 7, 0, kArrowColourCount - 1}, {L"arrows_spacing", 5, 3, 10},
     {L"arrows_distance", 200, 50, 600}, {L"arrows_pulse", 1, 0, 1},
+    {L"arrows_mission", 1, 0, 1},  {L"arrows_mission_colour", 9, 0, kArrowColourCount - 1},
 };
 
 void say(const char* format, ...)
