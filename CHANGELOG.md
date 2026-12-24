@@ -4,6 +4,15 @@ What is new, changed and fixed in each release of x3GPS. The release workflow pu
 version's section here as that release's notes, so add the section before pushing the release
 branch.
 
+## Unreleased
+
+### Fixed
+
+- **Taxi and RydeMe rides.** x3GPS changed the waypoint's route whoever was driving, so during a
+  ride it allowed wrong-way roads, planned trial routes and re-aimed the route at a blip of its
+  own. It now leaves the route to the game while you are on foot or a passenger, and plans it
+  again when you take the wheel. The route arrows show only when you drive.
+
 ## 0.3.2
 
 ### Added

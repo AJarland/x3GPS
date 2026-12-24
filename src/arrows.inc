@@ -468,7 +468,7 @@ void look(std::uint64_t now)
         in.push_u64(0);
         in.push_u64(0);
         in.push_u64(0);
-        g_driving = in.run(n_in_vehicle) && (in.returns[0] & 0xFF);
+        g_driving = in.run(n_in_vehicle) && (in.returns[0] & 0xFF) && g_wheel != Wheel::Other; // no arrows for a passenger
         g_route = slot_flag(n_has, kWaypointSlot);
         g_pending = slot_flag(n_pending, kWaypointSlot);
     }

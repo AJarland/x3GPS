@@ -162,6 +162,11 @@ std::int32_t g_rules_for = 0;
 std::uint32_t g_game_rules = 0, g_game_kinds = 0;
 // No route can be had off the highways for this pin (it is on one, or the player is): they are allowed.
 std::atomic<bool> g_with_highways{false};
+// Who drives, as the tick last saw: a taxi or a RydeMe car goes by slot 0's route as well, so x3GPS
+// changes it only while the player is at the wheel. Unknown (no tick yet, or a mod in its way) counts
+// as driving, so that the route rules still work without a tick.
+enum class Wheel { Unknown, Other, Player }; // Other: on foot, or a passenger
+std::atomic<Wheel> g_wheel{Wheel::Unknown};
 std::atomic<bool> g_small_bike{false}; // the player's vehicle is a bicycle or a scooter, as the tick last saw
 
 // The handlers of the natives this calls, by address: the mod is for one build anyway.
@@ -183,6 +188,9 @@ constexpr std::uint32_t n_has = 0x03C0D490,          // PATH::_HAS_ROUTE_IN_GPS_
                         n_is_bicycle = 0x04A89720,   // VEHICLE::IS_THIS_MODEL_A_BICYCLE
                         n_is_bike = 0x04A89780,      // VEHICLE::IS_THIS_MODEL_A_BIKE
                         n_top_speed = 0x04A866B0,    // VEHICLE::GET_VEHICLE_ESTIMATED_MAX_SPEED
+                        n_player_ped = 0x04504480,   // PLAYER::PLAYER_PED_ID
+                        n_vehicle_in = 0x04BF5050,   // PED::GET_VEHICLE_PED_IS_IN
+                        n_seat = 0x04A85110,         // VEHICLE::GET_PED_IN_VEHICLE_SEAT
                         n_set_waypoint = 0x044C3730, // HUD::_SET_NEW_WAYPOINT_AT_COORD
                         n_node = 0x0445E500,         // PATH::GET_NTH_CLOSEST_VEHICLE_NODE_ID_WITH_HEADING
                         n_node_kind = 0x0445F680,    // PATH::_GET_VEHICLE_NODE_TYPE
@@ -215,6 +223,8 @@ std::uint32_t settings()
 
 void apply_rules(std::uint8_t* request)
 {
+    if (g_wheel == Wheel::Other)
+        return; // the game's own rules: a driver of the game's may go by this route
     const std::uint32_t now = settings();
     std::uint32_t rules = 0;
     std::memcpy(&rules, request + kRules, 4);
@@ -516,6 +526,38 @@ void finish()
         std::hypot(g_best.x - g_pin.x, g_best.y - g_pin.y), (GetTickCount64() - g_trials_began) / 1000.0);
 }
 
+bool g_aside = false;     // the waypoint's route has been left to the game: the player is not driving
+bool g_take_over = false; // the player drives again: plan the route again
+
+bool waypoint_active()
+{
+    Call active;
+    return active.run(n_waypoint_active) && (active.returns[0] & 0xFF);
+}
+
+// The tick while the player is not driving. The first one ends the better-side search, takes the
+// helper blip away and gives the pin the route the game would have planned; the later ones only
+// keep the newest request, for when the player drives again.
+void stand_aside(bool fresh)
+{
+    if (fresh)
+        g_have_job = true;
+    if (g_aside)
+        return;
+    g_aside = true;
+    g_take_over = false;
+    const bool planned = settings() != 0 || g_helper; // else the route is the game's own already
+    if (g_phase == Phase::Trial)
+        stop_route(kTrialSlot);
+    drop_helper();
+    g_phase = Phase::Idle;
+    if (g_have_job && !waypoint_active())
+        g_have_job = false;
+    if (g_have_job && planned)
+        ask(g_job, kWaypointSlot, g_job.waypoint);
+    log("the player is not driving: the route is left to the game");
+}
+
 void on_tick()
 {
     const bool paused_plan = g_paused_plan != ~0u; // that plan was the route alone: do it over, with the better side
@@ -527,6 +569,15 @@ void on_tick()
         g_seen.fresh = false;
     }
     ReleaseSRWLockExclusive(&g_seen_lock);
+    if (g_wheel == Wheel::Other) {
+        stand_aside(fresh);
+        return;
+    }
+    if (g_aside) {
+        g_aside = false;
+        g_take_over = settings() != 0; // kept over a fresh request, which was let through unchanged
+        log("the player is driving");
+    }
     if (fresh) { // a new pin: whatever was going on is for the old one
         if (g_phase == Phase::Trial)
             stop_route(kTrialSlot);
@@ -549,12 +600,12 @@ void on_tick()
                 now & 4 ? "shortest" : "quickest", now & 8 ? "avoided" : "allowed");
         g_settings = now;
     }
-    changed = changed || paused_plan;
+    changed = changed || paused_plan || g_take_over;
+    g_take_over = false;
     if (g_phase == Phase::Idle && !g_helper && !(changed && g_have_job))
         return;
 
-    Call active;
-    if (!active.run(n_waypoint_active) || !(active.returns[0] & 0xFF)) { // the pin is gone
+    if (!waypoint_active()) { // the pin is gone
         if (g_phase == Phase::Trial)
             stop_route(kTrialSlot);
         drop_helper();
@@ -657,7 +708,7 @@ void paused_tick()
 {
     static std::uint64_t read = 0;
     const std::uint64_t at = GetTickCount64();
-    if (at - read < 500)
+    if (at - read < 500 || g_wheel == Wheel::Other) // not driving: no setting changes the route
         return;
     read = at;
     const std::uint32_t now = settings();
@@ -676,6 +727,44 @@ void paused_tick()
     g_paused_plan = now;
     ask(pin, kWaypointSlot, pin.waypoint);
     log("settings changed with no script tick (the game paused, or no tick yet): planning again");
+}
+
+// Ten times a second: whether the player is at the wheel. A fault here ends the test, not the
+// routing: x3GPS then treats every route as the player's, as it did before it had the test.
+void who_drives()
+{
+    static std::uint64_t read = 0;
+    static bool broken = false;
+    const std::uint64_t at = GetTickCount64();
+    if (broken || at - read < 100)
+        return;
+    read = at;
+    auto call = [](std::uint32_t native, Call& c) {
+        Frame frame{c.args, c.returns, c.count, 0};
+        if (guarded(g_base + native, &frame))
+            return true;
+        broken = true;
+        g_wheel = Wheel::Unknown;
+        log("the native at %x faulted: x3GPS cannot tell who drives, taxi rides included", native);
+        return false;
+    };
+    Call me, in, seat;
+    if (!call(n_player_ped, me) || !(me.returns[0] | me.returns[1]))
+        return; // no player now: as it was
+    in.push_u64(me.returns[0]); // an entity handle is two cells
+    in.push_u64(me.returns[1]);
+    in.push_u64(0); // the vehicle the player is in now, not the last one
+    if (!call(n_vehicle_in, in))
+        return;
+    if (!(in.returns[0] | in.returns[1])) {
+        g_wheel = Wheel::Other;
+        return;
+    }
+    seat.push_u64(in.returns[0]);
+    seat.push_u64(in.returns[1]);
+    seat.push_i32(-1); // the driver's
+    if (call(n_seat, seat))
+        g_wheel = seat.returns[0] == me.returns[0] && seat.returns[1] == me.returns[1] ? Wheel::Player : Wheel::Other;
 }
 
 // Twice a second: whether the player's vehicle is a bicycle or a scooter. No route is planned on
@@ -744,8 +833,7 @@ void test_pin()
 // game changes config.
 constexpr std::uint32_t kMinimapManagerRva = 0x74FC260;
 constexpr std::size_t kRadarConfig = 0x498;
-constexpr std::uint32_t n_player_ped = 0x04504480, // PLAYER::PLAYER_PED_ID
-                        n_in_vehicle = 0x04BF5E90; // PED::IS_PED_IN_ANY_VEHICLE
+constexpr std::uint32_t n_in_vehicle = 0x04BF5E90; // PED::IS_PED_IN_ANY_VEHICLE
 float* g_zoom_at = nullptr; // the float that is changed now
 float g_zoom_was = 0.0f, g_zoom_put = 0.0f;
 int g_zoom_percent = 100;
@@ -871,7 +959,8 @@ void tick(std::uint64_t at)
     g_script_ticked = at;
     const std::int64_t began = clock_now();
     test_pin();
-    small_bike(); // before on_tick, which plans again when it changes the settings
+    who_drives(); // both before on_tick, which plans again when they change
+    small_bike();
     on_tick();
     minimap();
     const std::int64_t before_arrows = clock_now();

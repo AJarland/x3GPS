@@ -39,6 +39,8 @@ bool option(const wchar_t*, bool otherwise) { return otherwise; }
 int ini_int(const wchar_t*, int otherwise) { return otherwise; }
 bool slot_flag(std::uint32_t, int) { return false; }
 
+enum class Wheel { Unknown, Other, Player };
+Wheel g_wheel = Wheel::Player;
 #include "arrows.inc"
 
 int g_failed = 0;

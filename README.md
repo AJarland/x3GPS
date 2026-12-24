@@ -131,6 +131,8 @@ within half a second.
 ## Good to know
 
 - **The game plans no route while you are on foot.** x3GPS changes routes once you are in a vehicle.
+- **Only while you drive.** In a taxi, a RydeMe car or any other passenger seat the route is the
+  game's own.
 - **The better-side search takes a few seconds.** The game's own route shows first, then switches
   if a better one was found.
 - **Bicycles and scooters are told apart by a guess.** A bicycle is what the game calls one; a

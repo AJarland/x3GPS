@@ -27,6 +27,11 @@ refused, not patched).
   and starts a route to it in slot 2, which the game leaves unused, with drawing off. Then it starts
   the waypoint's route again, aimed at that blip where the best trial was. When the game asks for
   the same pin's route again it gets the same answer; a new pin, or none, removes the blip.
+- **Only at the wheel.** Ten times a second the tick compares the ped in the driver's seat
+  (`GET_VEHICLE_PED_IS_IN`, `GET_PED_IN_VEHICLE_SEAT` with seat -1) with the player's. On foot or as
+  a passenger the requests pass unchanged, the helper blip is removed and the pin gets the game's
+  own route back; at the wheel it is planned again. With no tick x3GPS cannot tell, and changes the
+  rules of every route as before. Checked against a stand-in for the game, not yet in the game.
 - **Natives.** Called at their handlers' addresses (`n_...` in `src/x3gps.cpp`), each under a guard: a
   fault is logged, gives back the natives' lock and turns x3GPS off until the game restarts.
 - **A script extender's tick.** When `ViceHook.dll` is loaded and exports `scriptRegister` and
