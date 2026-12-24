@@ -122,7 +122,7 @@ birinin ne yaptığı için [Rota okları](#rota-okları) bölümüne bakın.
 ## Ayar dosyası
 
 Menü, ayarları DLL'nin yanındaki `x3gps.ini` dosyasına kaydeder (dosyayı bir ayarı ilk
-değiştirdiğinizde oluşturur; [depodaki örnekte](x3gps.ini) her ayar açıklamasıyla birlikte yer alır).
+değiştirdiğinizde oluşturur; [depodaki örnekte](config/x3gps.ini) her ayar açıklamasıyla birlikte yer alır).
 Dosyayı elle de düzenleyebilirsiniz; değişiklik yarım saniye içinde etkili olur.
 
 | Ayar | Varsayılan | Anlamı |
