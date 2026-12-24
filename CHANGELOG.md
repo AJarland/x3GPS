@@ -4,24 +4,18 @@ What is new, changed and fixed in each release of x3GPS. The release workflow pu
 version's section here as that release's notes, so add the section before pushing the release
 branch.
 
-## Unreleased
+## 0.3.2.1
 
-### New
+**Unofficial build of x3GPS by Alexr03, with fixes that are not in the official version yet.**
 
-- **Arrows on mission routes.** When a mission shows a route on the minimap and you have no waypoint
-  of your own, the arrows lie along the mission's route, in a colour of their own (Race pink to start
-  with). The route itself stays the game's. Two new menu rows: on or off, and the colour. Which slot
-  a mission's route is in was learnt from Route Arrows by SpysyWeeb.
+- **Fixed:** taxi and RydeMe rides, including RydeMe stuck on "Confirm Destination".
+- **New:** arrows on mission routes when you have no waypoint, with their own on/off switch and colour in the menu.
 
-### Fixed
+For game build 1.0.2.1. To install, close the game and replace `x3GPS.dll` in your mods folder. Your settings are kept.
 
-- **Taxi and RydeMe rides.** x3GPS changed the waypoint's route whoever was driving, so during a
-  ride it allowed wrong-way roads, planned trial routes and re-aimed the route at a blip of its
-  own. It now leaves the route to the game while you are on foot or a passenger, and plans it
-  again when you take the wheel. The route arrows show only when you drive.
-- **RydeMe stuck on "Confirm Destination".** The better-side search used GPS slot 2, which RydeMe
-  uses for its fare and its driver's route. It now uses slot 3. Thanks to GTAVIMap by sizzlins,
-  which found this.
+Please report problems with this build here, not to Alexr03. Once these changes are in the official x3GPS, use that instead.
+
+Thanks to Alexr03 (x3GPS), sizzlins (GTAVIMap) and SpysyWeeb (Route Arrows).
 
 ## 0.3.2
 
