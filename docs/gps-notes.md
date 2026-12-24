@@ -31,7 +31,7 @@ refused, not patched).
   (`GET_VEHICLE_PED_IS_IN`, `GET_PED_IN_VEHICLE_SEAT` with seat -1) with the player's. On foot or as
   a passenger the requests pass unchanged, the helper blip is removed and the pin gets the game's
   own route back; at the wheel it is planned again. With no tick x3GPS cannot tell, and changes the
-  rules of every route as before. Checked against a stand-in for the game, not yet in the game.
+  rules of every route as before. Tried in the game on 2026-12-24: taxi rides work with it.
 - **Natives.** Called at their handlers' addresses (`n_...` in `src/x3gps.cpp`), each under a guard: a
   fault is logged, gives back the natives' lock and turns x3GPS off until the game restarts.
 - **A script extender's tick.** When `ViceHook.dll` is loaded and exports `scriptRegister` and
