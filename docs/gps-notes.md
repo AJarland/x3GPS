@@ -24,9 +24,16 @@ refused, not patched).
   them. Without that, rules it had changed stayed changed after the switches were turned off.
 - **Best side.** The waypoint's request names its destination as a blip. x3GPS makes a blip of its
   own (hidden: the game's `blip_modifier_hidden`, and scale 0), moves it to each trial point in turn
-  and starts a route to it in slot 2, which the game leaves unused, with drawing off. Then it starts
+  and starts a route to it in slot 3, with drawing off. Slot 1 is the scripts' and slot 2 is RydeMe's
+  (its fare quote and its driver's route): up to 0.3.2 the trials ran in slot 2 and took it from the
+  ride. GTAVIMap found that slot's use (github.com/sizzlins/gtavimap-native, v0.6.2). Then it starts
   the waypoint's route again, aimed at that blip where the best trial was. When the game asks for
   the same pin's route again it gets the same answer; a new pin, or none, removes the blip.
+- **Only at the wheel.** Ten times a second the tick compares the ped in the driver's seat
+  (`GET_VEHICLE_PED_IS_IN`, `GET_PED_IN_VEHICLE_SEAT` with seat -1) with the player's. On foot or as
+  a passenger the requests pass unchanged, the helper blip is removed and the pin gets the game's
+  own route back; at the wheel it is planned again. With no tick x3GPS cannot tell, and changes the
+  rules of every route as before. Tried in the game on 2026-12-24, with the trials in slot 3: taxi and RydeMe rides work.
 - **Natives.** Called at their handlers' addresses (`n_...` in `src/x3gps.cpp`), each under a guard: a
   fault is logged, gives back the natives' lock and turns x3GPS off until the game restarts.
 - **A script extender's tick.** When `ViceHook.dll` is loaded and exports `scriptRegister` and
