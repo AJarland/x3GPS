@@ -51,7 +51,9 @@ constexpr std::uint32_t kHighway = 1u << 0;
 constexpr std::size_t kDestinationBytes = 0x18;
 constexpr std::uint8_t kBlipKind = 4;
 
-constexpr int kWaypointSlot = 0, kTrialSlot = 2;
+// Slot 1 is the scripts' (missions), slot 2 RydeMe's: its fare and its driver's route. Trials in slot 2
+// left a ride stuck on "Confirm Destination" (found by GTAVIMap, github.com/sizzlins/gtavimap-native, #40).
+constexpr int kWaypointSlot = 0, kTrialSlot = 3;
 constexpr std::uint32_t kHelperStyle = 0x1857A152; // "blip_style_objective", a style the game ships
 constexpr float kRings[] = {14.0f, 28.0f};         // metres from the pin
 constexpr int kDirections = 8;

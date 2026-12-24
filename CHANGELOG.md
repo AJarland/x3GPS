@@ -12,6 +12,9 @@ branch.
   ride it allowed wrong-way roads, planned trial routes and re-aimed the route at a blip of its
   own. It now leaves the route to the game while you are on foot or a passenger, and plans it
   again when you take the wheel. The route arrows show only when you drive.
+- **RydeMe stuck on "Confirm Destination".** The better-side search used GPS slot 2, which RydeMe
+  uses for its fare and its driver's route. It now uses slot 3. Thanks to GTAVIMap by sizzlins,
+  which found this.
 
 ## 0.3.2
 
